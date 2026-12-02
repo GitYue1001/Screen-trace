@@ -119,14 +119,11 @@ class UsageCollector(context: Context) {
         while (cursor.hasNextEvent()) {
             cursor.getNextEvent(event)
             val kind = mapKind(event.eventType) ?: continue
+            // 本应用的事件同样入库，不在这里过滤。
+            // 曾经这里以「不污染统计」为由丢掉自己的事件，但事件不只是产生会话，还负责
+            // 给上一段会话收尾：丢掉屏迹自己的 RESUMED/PAUSED，前一个应用（桌面）的会话
+            // 就没人截断，会把「用户在屏迹里待的几小时」整段算到桌面头上。
             val pkg = event.packageName.orEmpty()
-            val isAppEvent = kind == EventKind.APP_RESUME ||
-                kind == EventKind.APP_PAUSE ||
-                kind == EventKind.APP_STOP
-            if (isAppEvent) {
-                // 不记录自己，否则「屏迹」会污染使用统计
-                if (pkg.isEmpty() || pkg == appContext.packageName) continue
-            }
             out += RawEvent(
                 kind = kind,
                 ts = event.timeStamp,
