@@ -1,0 +1,14 @@
+# 仓库内统一用 LF。Windows 上的 core.autocrlf=true 会把换行写成 CRLF，
+# 而 gradlew 和 Actions 的 run 脚本在 Linux 上遇到 CRLF 会直接失败
+# （bad interpreter: /usr/bin/env sh^M）。
+* text=auto eol=lf
+
+# 批处理必须保留 CRLF
+*.bat text eol=crlf
+
+# 二进制，禁止任何换行转换
+*.jar binary
+*.jks binary
+*.keystore binary
+*.png binary
+*.webp binary
