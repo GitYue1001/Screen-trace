@@ -95,12 +95,19 @@ class Db private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 为初始版本，暂无迁移逻辑。后续加字段时在此按版本号顺序处理。
+        if (oldVersion < 2) {
+            // v2：会话合成规则变更——同包名的应用内 Activity 跳转不再切分会话。
+            //
+            // 会话表是纯派生物，直接清空即可：下一次 ingest() 会因为 maxSessionEnd()==0
+            // 从最早事件开始全量重算，历史数据一条不少。事件表 t_event 不动。
+            db.execSQL("DELETE FROM t_session")
+            db.execSQL("DELETE FROM t_screen")
+        }
     }
 
     companion object {
         private const val NAME = "screentrace.db"
-        private const val VERSION = 1
+        private const val VERSION = 2
 
         @Volatile
         private var instance: Db? = null

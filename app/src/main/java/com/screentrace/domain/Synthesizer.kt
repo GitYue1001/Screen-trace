@@ -21,8 +21,15 @@ data class SynthResult(
  * 1. **同一应用内的 Activity 切换**。用户从微信聊天页进入朋友圈，系统会上报
  *    `A_PAUSED → B_RESUMED`，两者 packageName 相同。若按「PAUSE 即结束」处理，
  *    每一次页面跳转都会切出一个新会话，统计结果被切成碎片。
- *    解法：PAUSE 只记一个「待定暂停点」，不立即闭合；等下一个事件到达再判定——
- *    同包 RESUMED 视为应用内切换（延续），异包 RESUMED / SCREEN_OFF / 超时视为真正离开。
+ *    解法：PAUSE 只记一个「待定暂停点」，不立即闭合；等下一个事件到达再判定。
+ *
+ *    同包名重入有两种截然不同的含义，必须分开处理：
+ *    - **Activity 变了** → 一定是应用内页面跳转，无条件延续同一会话；
+ *    - **Activity 没变** → 回到了同一个页面，可能是系统抖动的假 PAUSE，
+ *      也可能是下拉通知栏 / 停在最近任务后回来。用间隔区分：短间隔合并，长间隔拆开，
+ *      否则中间的空档会被算进使用时长。
+ *
+ *    只看包名、不看 Activity 就会落到「要么切碎、要么虚高」的二选一里。
  *
  * 2. **异常退出导致的悬挂事件**。进程被杀、系统重启、事件丢失，都会让某个 RESUMED
  *    后面永远等不到配对的 PAUSED。解法：收尾时把未闭合会话标记 `ongoing`，
@@ -50,7 +57,7 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
 
         // 「待定暂停点」：只记录，不立即闭合
         var pauseTs: Long? = null
-        var pausePkg: String? = null
+        var pauseCls = ""
 
         var lastTs = 0L
 
@@ -85,7 +92,7 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
 
         fun clearPending() {
             pauseTs = null
-            pausePkg = null
+            pauseCls = ""
         }
 
         // 同一毫秒内的多条事件需要确定顺序：先结束、再开始
@@ -122,16 +129,20 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                     if (e.pkg.isEmpty()) continue
                     val pending = pauseTs
                     if (curPkg == e.pkg) {
-                        if (pending != null && ts - pending > MERGE_GAP_MS) {
-                            // 同包名但离开时间较长（例如下拉通知栏后回来）：
-                            // 不能合并，否则中间的空档会被算进使用时长。
+                        if (pending != null &&
+                            ts - pending > MERGE_GAP_MS &&
+                            !isInAppNavigation(pauseCls, e.cls)
+                        ) {
+                            // 回到的是同一个页面，且离开较久（下拉通知栏、停在最近任务）：
+                            // 中间的空档不能算进使用时长，拆成两段。
                             flushApp(pending, EndReason.LEFT_APP)
                             clearPending()
                             curPkg = e.pkg
                             curCls = e.cls
                             curStart = ts
                         } else {
-                            // 同一应用（含应用内 Activity 切换）：延续当前会话，不切分
+                            // 应用内 Activity 跳转（cls 变了）→ 无论间隔多久都延续同一会话；
+                            // cls 未变但间隔极短 → 系统抖动的假 PAUSE，同样合并。
                             clearPending()
                         }
                     } else {
@@ -154,7 +165,7 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                     // 只记待定暂停点，等下一个事件来判定
                     if (curPkg == e.pkg) {
                         pauseTs = ts
-                        pausePkg = e.pkg
+                        pauseCls = e.cls
                     }
                 }
 
@@ -218,6 +229,15 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
         return SynthResult(outApps, outScreens)
     }
 
+    /**
+     * 同包名重入时，判断是否属于应用内 Activity 跳转。
+     *
+     * 两端都拿到类名才能判定；任一为空时退回间隔判定，
+     * 避免把「拿不到 className 的普通重入」误当成跳转。
+     */
+    private fun isInAppNavigation(pausedCls: String, resumedCls: String): Boolean =
+        pausedCls.isNotEmpty() && resumedCls.isNotEmpty() && pausedCls != resumedCls
+
     private fun orderOf(kind: Int): Int = when (kind) {
         EventKind.APP_PAUSE -> 1
         EventKind.APP_STOP -> 2
@@ -230,9 +250,14 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
 
     companion object {
         /**
-         * 同包名 PAUSE→RESUMED 合并的时间上限。
-         * 应用内 Activity 切换通常在数百毫秒内完成；超过 2 秒基本可以判定
-         * 用户确实离开了（下了通知栏、切到桌面又回来），应当算作两段独立使用。
+         * 同包名 PAUSE→RESUMED 且 **Activity 未变** 时，允许合并的时间上限。
+         *
+         * 这种情况下用户回到了同一个页面，只有两种可能：
+         * - 极短的 PAUSE/RESUME 抖动（系统打断、授权弹窗），应当合并；
+         * - 真的离开过（下拉通知栏、停在最近任务），不能合并，否则空档被算进使用时长。
+         *
+         * 2 秒是区分两者的经验值。注意这条阈值**不适用于应用内 Activity 跳转**——
+         * 那种情况由 [isInAppNavigation] 判定，无论间隔多久都合并。
          */
         private const val MERGE_GAP_MS = 2_000L
 
