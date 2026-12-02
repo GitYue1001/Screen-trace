@@ -44,17 +44,33 @@ jobs:
           grep distributionUrl gradle/wrapper/gradle-wrapper.properties
           chmod +x gradlew
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # 直接用 runner 镜像预装的 Android SDK，不依赖第三方 action。
+      # 镜像里缺 API 37.1（Compose 1.13 强制要求），这里补装。
       - name: Install SDK components
         run: |
-          yes | sdkmanager --install \
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then
+            for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" /usr/local/lib/android/sdk "$HOME/Android/Sdk"; do
+              if [ -n "$d" ] && [ -x "$d/cmdline-tools/latest/bin/sdkmanager" ]; then
+                SDKM="$d/cmdline-tools/latest/bin/sdkmanager"
+                break
+              fi
+            done
+          fi
+          if [ -z "$SDKM" ]; then
+            echo "::error::找不到 sdkmanager"
+            exit 1
+          fi
+          echo "sdkmanager = $SDKM"
+          echo "ANDROID_HOME = ${ANDROID_HOME:-<unset>}"
+          "$SDKM" --version || true
+          yes | "$SDKM" --install \
             "platforms;android-37.1" \
             "build-tools;37.0.0" \
             "build-tools;36.0.0" \
             "platform-tools"
-          sdkmanager --list_installed
+          echo "--- 已装平台 ---"
+          ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" || true
 
       # 没有配置 release 密钥时，Gradle 会用 ~/.android/debug.keystore。
       # 该文件默认每次构建随机生成，缓存住才能保证多次构建签名一致、可覆盖安装。
