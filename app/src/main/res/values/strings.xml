@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">屏迹</string>
+    <string name="collector_channel_name">采集服务</string>
+    <string name="collector_channel_desc">保持屏幕与使用记录持续采集</string>
+    <string name="collector_notify_title">屏迹正在记录</string>
+    <string name="collector_notify_text">屏幕亮灭与应用切换将被保存到本机</string>
+</resources>

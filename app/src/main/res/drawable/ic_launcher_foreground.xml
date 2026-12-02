@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 基线 -->
+    <path
+        android:fillColor="#66FFFFFF"
+        android:pathData="M28,84 h52 v3 h-52 z" />
+
+    <!-- 三根代表使用时长的柱 -->
+    <path
+        android:fillColor="#FF5B8DEF"
+        android:pathData="M34,62 h10 v22 h-10 z" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49,40 h10 v44 h-10 z" />
+
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M64,52 h10 v32 h-10 z" />
+
+</vector>

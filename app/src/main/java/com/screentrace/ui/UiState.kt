@@ -1,0 +1,125 @@
+package com.screentrace.ui
+
+import com.screentrace.data.AppUsageTotal
+import java.time.LocalDate
+
+data class PermUi(
+    val usageAccess: Boolean,
+    val notifications: Boolean,
+    val batteryWhitelist: Boolean
+) {
+    /** 是否有能力采集。通知权限缺失只影响前台服务通知的可见性，不阻断采集。 */
+    val canCollect: Boolean get() = usageAccess
+
+    /** 是否所有推荐项都已就绪 */
+    val allReady: Boolean get() = usageAccess && notifications && batteryWhitelist
+}
+
+data class AppSessionUi(
+    val id: Long,
+    val pkg: String,
+    val label: String,
+    val start: Long,
+    val end: Long,
+    val duration: Long,
+    val ongoing: Boolean,
+    val endReason: Int,
+    /** 低于 1 秒的微会话：时间线上显示，但不计入统计 */
+    val noise: Boolean
+)
+
+sealed interface TimelineRow {
+    val start: Long
+
+    data class App(val ui: AppSessionUi) : TimelineRow {
+        override val start: Long get() = ui.start
+    }
+
+    /** 确认熄屏的时间段 */
+    data class Off(val from: Long, val to: Long) : TimelineRow {
+        override val start: Long get() = from
+    }
+
+    /** 无采集记录的时间段（服务被停、系统未记录、安装前） */
+    data class Unknown(val from: Long, val to: Long) : TimelineRow {
+        override val start: Long get() = from
+    }
+}
+
+data class DayHeaderUi(
+    val screenOnMs: Long,
+    val appTotalMs: Long,
+    val unlockCount: Int,
+    val firstOn: Long?,
+    val lastOff: Long?,
+    /** 24 小时条上的点亮区间，值为 0f..1f 的比例 */
+    val screenBlocks: List<Pair<Float, Float>>
+)
+
+data class TimelineUi(
+    val date: LocalDate,
+    val loading: Boolean,
+    val hasData: Boolean,
+    val header: DayHeaderUi,
+    val rows: List<TimelineRow>
+) {
+    companion object {
+        fun empty(date: LocalDate, loading: Boolean = false) = TimelineUi(
+            date = date,
+            loading = loading,
+            hasData = false,
+            header = DayHeaderUi(0, 0, 0, null, null, emptyList()),
+            rows = emptyList()
+        )
+    }
+}
+
+data class DailyPoint(val date: LocalDate, val value: Long)
+
+data class StatsUi(
+    val rangeDays: Int,
+    val from: Long,
+    val to: Long,
+    val screenOnMs: Long,
+    val unlockCount: Int,
+    val totalAppMs: Long,
+    val topApps: List<AppUsageTotal>,
+    val dailyScreen: List<DailyPoint>,
+    /** 24 个小时的平均点亮时长（毫秒） */
+    val hourlyAvg: List<Long>
+) {
+    val dailyAvgScreenMs: Long
+        get() = if (rangeDays <= 0) 0 else screenOnMs / rangeDays
+
+    val hasData: Boolean get() = screenOnMs > 0 || topApps.isNotEmpty()
+
+    companion object {
+        fun empty(days: Int) = StatsUi(
+            rangeDays = days, from = 0, to = 0,
+            screenOnMs = 0, unlockCount = 0, totalAppMs = 0,
+            topApps = emptyList(), dailyScreen = emptyList(),
+            hourlyAvg = List(24) { 0L }
+        )
+    }
+}
+
+data class AppDetailUi(
+    val pkg: String,
+    val label: String,
+    val date: LocalDate,
+    val dayTotalMs: Long,
+    val daySessionCount: Int,
+    val sessions: List<AppSessionUi>,
+    val weekTrend: List<DailyPoint>,
+    val weekTotalMs: Long
+)
+
+data class SettingsUi(
+    val collecting: Boolean = true,
+    val retentionDays: Int = 90,
+    val eventCount: Int = 0,
+    val sessionCount: Int = 0,
+    val lastIngestAt: Long = 0L,
+    val lastInserted: Int = 0,
+    val lastError: String? = null
+)
