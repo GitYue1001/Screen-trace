@@ -238,10 +238,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         val rows = (appRows + gapRows).sortedByDescending { it.start }
 
-        val total = (dayEnd - dayStart).toFloat().coerceAtLeast(1f)
-        val blocks = screens.mapNotNull { s ->
-            val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
-            ((span.first - dayStart) / total) to ((span.second - dayStart) / total)
+        val hourOn = LongArray(24)
+        val hourOff = LongArray(24)
+        for (s in screens) addHourSlices(hourOn, s.start, s.end, dayStart, dayEnd)
+        // 「息屏活动」只算活跃期内的短暂熄屏：相邻两次点亮之间的空隙短于 IDLE_GAP 才算。
+        // 整夜那种长熄屏是人离开手机，不属于「活动」，画进柱子里会把夜间填满，反而看不出作息。
+        for (i in 0 until screens.size - 1) {
+            val from = screens[i].end
+            val to = screens[i + 1].start
+            if (to - from in 1..IDLE_GAP_MS) addHourSlices(hourOff, from, to, dayStart, dayEnd)
         }
 
         val ui = TimelineUi(
@@ -254,7 +259,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 unlockCount = unlockCount,
                 firstOn = firstOn,
                 lastOff = lastOff,
-                screenBlocks = blocks
+                hourOn = hourOn.toList(),
+                hourOff = hourOff.toList()
             ),
             rows = rows
         )
@@ -428,9 +434,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return (e - s).coerceAtLeast(0L)
     }
 
+    /** 把 [start, end) 按自然小时切片累加到 out[0..23]，只保留与 [lo, hi) 相交的部分。 */
+    private fun addHourSlices(out: LongArray, start: Long, end: Long, lo: Long, hi: Long) {
+        var t = maxOf(start, lo)
+        val limit = minOf(end, hi)
+        var guard = 0
+        while (t < limit && guard < 96) {
+            guard++
+            val zdt = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault())
+            val nextHour = zdt.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant().toEpochMilli()
+            val segEnd = minOf(limit, nextHour)
+            if (segEnd <= t) break
+            out[zdt.hour] += segEnd - t
+            t = segEnd
+        }
+    }
+
     companion object {
         /** 小于 1 分钟的间隙不单独成行，避免列表被碎片撑爆 */
         private const val GAP_MIN_MS = 60_000L
+
+        /** 超过这个长度的连续熄屏视为「离开手机」，不计入息屏活动时长 */
+        private const val IDLE_GAP_MS = 30 * 60_000L
 
         fun factory(app: Application) = viewModelFactory {
             initializer { AppViewModel(app) }

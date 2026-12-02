@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -73,56 +74,109 @@ fun AppIcon(
     }
 }
 
-/** 24 小时点亮条。比饼图更直观：一眼看出「今天什么时候在用手机」。 */
-@Composable
-fun DayStrip(
-    blocks: List<Pair<Float, Float>>,
-    modifier: Modifier = Modifier,
-    height: Dp = 26.dp
-) {
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val accent = MaterialTheme.colorScheme.primary
-    val tick = MaterialTheme.colorScheme.outlineVariant
+private const val HOUR_MS = 3_600_000f
 
-    Column(modifier = modifier) {
+/**
+ * 按小时亮屏柱：每根柱=该小时的亮屏分钟数。纵轴固定 0–60 分钟，不按最大值归一化——
+ * 这样「某小时柱子是空的」本身就是信息，而不是被拉伸出来的视觉效果。
+ */
+@Composable
+fun HourStackBars(
+    screenOnMs: List<Long>,
+    modifier: Modifier = Modifier,
+    selectedHour: Int = -1,
+    onSelectHour: ((Int) -> Unit)? = null
+) {
+    val deep = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val chartHeight = 104.dp
+    // 落到局部 val：Kotlin 对可空参数的智能转换不能跨 lambda 边界保证
+    val select = onSelectHour
+
+    Row(modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(height)
+                .weight(1f)
+                .height(chartHeight)
+                .then(
+                    if (select == null) {
+                        Modifier
+                    } else {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                val slot = size.width.toFloat() / 24f
+                                if (slot > 0f) select((offset.x / slot).toInt().coerceIn(0, 23))
+                            }
+                        }
+                    }
+                )
         ) {
-            val r = size.height / 2f
-            drawRoundRect(color = track, size = size, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+            val slot = size.width / 24f
+            val barWidth = (slot * 0.62f).coerceAtLeast(2f)
+            val corner = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
 
-            // 每 6 小时一道刻度，帮助定位
-            for (i in 1..3) {
-                val x = size.width * (i / 4f)
-                drawRect(
-                    color = tick,
-                    topLeft = Offset(x, size.height * 0.28f),
-                    size = Size(1.5f, size.height * 0.44f)
+            for (i in 1..2) {
+                val y = size.height * (1f - i / 2f)
+                drawLine(
+                    color = grid,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
                 )
             }
 
-            for ((a, b) in blocks) {
-                val left = a.coerceIn(0f, 1f) * size.width
-                val right = b.coerceIn(0f, 1f) * size.width
-                if (right - left < 1.5f) continue
-                drawRect(
-                    color = accent.copy(alpha = 0.85f),
-                    topLeft = Offset(left, 0f),
-                    size = Size(right - left, size.height)
+            for (i in 0 until 24) {
+                val x = slot * i + (slot - barWidth) / 2f
+                val on = screenOnMs.getOrElse(i) { 0L }.coerceIn(0L, 3_600_000L)
+                val h = on / HOUR_MS * size.height
+
+                if (h <= 0f) {
+                    // 留一道 1.5px 基线，让「这小时没活动」和「这小时不存在」区分开
+                    drawRoundRect(
+                        color = track,
+                        topLeft = Offset(x, size.height - 1.5f),
+                        size = Size(barWidth, 1.5f),
+                        cornerRadius = corner
+                    )
+                    continue
+                }
+
+                drawRoundRect(
+                    color = if (i == selectedHour) deep else deep.copy(alpha = 0.72f),
+                    topLeft = Offset(x, size.height - h),
+                    size = Size(barWidth, h),
+                    cornerRadius = corner
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("0", "6", "12", "18", "24").forEach {
+
+        Column(
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .height(chartHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End
+        ) {
+            listOf("60 分钟", "30 分钟", "0").forEach {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf("00", "04", "08", "12", "16", "20", "23").forEach {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

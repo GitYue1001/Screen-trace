@@ -52,9 +52,14 @@ data class DayHeaderUi(
     val unlockCount: Int,
     val firstOn: Long?,
     val lastOff: Long?,
-    /** 24 小时条上的点亮区间，值为 0f..1f 的比例 */
-    val screenBlocks: List<Pair<Float, Float>>
-)
+    /** 逐小时亮屏毫秒，下标 0..23 */
+    val hourOn: List<Long> = List(24) { 0L },
+    /** 逐小时短熄屏毫秒（长于 IDLE_GAP 的连续熄屏不计入，见 AppViewModel） */
+    val hourOff: List<Long> = List(24) { 0L }
+) {
+    /** 息屏活动总时长 */
+    val offTotalMs: Long get() = hourOff.sum()
+}
 
 data class TimelineUi(
     val date: LocalDate,
@@ -68,7 +73,7 @@ data class TimelineUi(
             date = date,
             loading = loading,
             hasData = false,
-            header = DayHeaderUi(0, 0, 0, null, null, emptyList()),
+            header = DayHeaderUi(0, 0, 0, null, null),
             rows = emptyList()
         )
     }

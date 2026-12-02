@@ -33,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,7 +50,7 @@ import com.screentrace.ui.AppViewModel
 import com.screentrace.ui.TimelineRow
 import com.screentrace.ui.TimelineUi
 import com.screentrace.ui.components.AppIcon
-import com.screentrace.ui.components.DayStrip
+import com.screentrace.ui.components.HourStackBars
 import com.screentrace.ui.components.StatusDot
 import com.screentrace.util.Fmt
 import java.time.LocalDate
@@ -61,6 +63,17 @@ fun TimelineScreen(
     onOpenDetail: (String) -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    var focusHour by remember { mutableIntStateOf(-1) }
+
+    // 换日期后旧的高亮小时没有意义，清掉
+    LaunchedEffect(ui.date) { focusHour = -1 }
+
+    // 选中某小时后只保留与该小时相交的记录。
+    // 熄屏 / 无采集段也要按区间判断而不是按起点：22:00 开始的整夜熄屏，
+    // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
+    val hourStart = if (focusHour >= 0) Fmt.startOfDay(ui.date) + focusHour * 3_600_000L else 0L
+    val hourEnd = hourStart + 3_600_000L
+    val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 20.dp),
@@ -75,14 +88,18 @@ fun TimelineScreen(
             )
         }
         item(key = "hero") {
-            DayHero(ui)
+            DayHero(
+                ui = ui,
+                focusHour = focusHour,
+                onSelectHour = { hour -> focusHour = if (focusHour == hour) -1 else hour }
+            )
             Spacer(Modifier.height(6.dp))
         }
 
-        if (ui.rows.isEmpty()) {
-            item(key = "empty") { EmptyDay(ui) }
+        if (rows.isEmpty()) {
+            item(key = "empty") { EmptyDay(ui, focusHour) }
         } else {
-            items(ui.rows, key = { keyOf(it) }) { row ->
+            items(rows, key = { keyOf(it) }) { row ->
                 when (row) {
                     is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
                     is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
@@ -120,6 +137,13 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
+}
+
+/** 该行是否与 [from, to) 有交集。三类行都按区间判断，不按起点。 */
+private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when (row) {
+    is TimelineRow.App -> row.ui.start < to && row.ui.end > from
+    is TimelineRow.Off -> row.from < to && row.to > from
+    is TimelineRow.Unknown -> row.from < to && row.to > from
 }
 
 @Composable
@@ -185,7 +209,11 @@ private fun DateBar(
 }
 
 @Composable
-private fun DayHero(ui: TimelineUi) {
+private fun DayHero(
+    ui: TimelineUi,
+    focusHour: Int,
+    onSelectHour: (Int) -> Unit
+) {
     val h = ui.header
     Surface(
         modifier = Modifier
@@ -195,40 +223,47 @@ private fun DayHero(ui: TimelineUi) {
         color = MaterialTheme.colorScheme.surface
     ) {
         Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "屏幕点亮",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = Fmt.duration(h.screenOnMs),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${h.unlockCount} 次点亮",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "应用前台 ${Fmt.durationCompact(h.appTotalMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(color = MaterialTheme.colorScheme.primary, size = 9.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "亮屏活动时长",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = Fmt.duration(h.screenOnMs),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Spacer(Modifier.height(14.dp))
+            HourStackBars(
+                screenOnMs = h.hourOn,
+                selectedHour = focusHour,
+                onSelectHour = onSelectHour
+            )
+
+            if (focusHour >= 0) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "仅显示 ${twoDigit(focusHour)}:00–${twoDigit(focusHour + 1)}:00 · 再点一次柱子取消",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
-            DayStrip(blocks = h.screenBlocks)
-
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "${h.unlockCount} 次点亮 · 应用前台 ${Fmt.durationCompact(h.appTotalMs)}" +
+                    " · 息屏活动 ${Fmt.durationCompact(h.offTotalMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (h.firstOn != null) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = "首次点亮 ${Fmt.hm(h.firstOn)}" +
                         (h.lastOff?.let { " · 末次熄屏 ${Fmt.hm(it)}" } ?: ""),
@@ -239,6 +274,8 @@ private fun DayHero(ui: TimelineUi) {
         }
     }
 }
+
+private fun twoDigit(hour: Int): String = (hour % 24).toString().padStart(2, '0')
 
 @Composable
 private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
@@ -381,7 +418,7 @@ private fun GapRow(from: Long, to: Long, label: String, unknown: Boolean) {
 }
 
 @Composable
-private fun EmptyDay(ui: TimelineUi) {
+private fun EmptyDay(ui: TimelineUi, focusHour: Int = -1) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -389,17 +426,25 @@ private fun EmptyDay(ui: TimelineUi) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = if (ui.loading) "正在读取…" else "这一天没有记录",
+            text = when {
+                ui.loading -> "正在读取…"
+                focusHour >= 0 -> "这一小时没有记录"
+                else -> "这一天没有记录"
+            },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "可能的原因：\n" +
-                "· 采集服务当时被系统冻结或手动停止\n" +
-                "· 权限被系统回收\n" +
-                "· 时间超出系统保留使用记录的期限（通常几天）\n\n" +
-                "可以回到今天后点「立即补采」尝试回填。",
+            text = if (focusHour >= 0) {
+                "这一小时没有应用在前台，也没有熄屏记录。\n点一下柱子上的其他小时，或者再点一次这根柱子看全天。"
+            } else {
+                "可能的原因：\n" +
+                    "· 采集服务当时被系统冻结或手动停止\n" +
+                    "· 权限被系统回收\n" +
+                    "· 时间超出系统保留使用记录的期限（通常几天）\n\n" +
+                    "可以回到今天后点「立即补采」尝试回填。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Start
