@@ -265,7 +265,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             rows = rows
         )
 
-        withContext(Dispatchers.Main) { timeline.value = ui }
+        // 连续快滑会同时存在多个查询，先发的可能后回；只接受当前选中日期的那次结果
+        withContext(Dispatchers.Main) {
+            if (selectedDate.value == date) timeline.value = ui
+        }
     }
 
     /**
