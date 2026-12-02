@@ -3,6 +3,7 @@ package com.screentrace.collect
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import com.screentrace.data.DbLock
 import com.screentrace.data.EventKind
 import com.screentrace.data.EventRepository
 import com.screentrace.data.IngestResult
@@ -39,8 +40,16 @@ class UsageCollector(context: Context) {
     private val repo = EventRepository(appContext)
     private val prefs = Prefs(appContext)
 
-    @Synchronized
-    fun ingest(): IngestResult {
+    /**
+     * 采集入口。整段（读游标 → 写事件 → 重算会话）都在 [DbLock] 内完成。
+     *
+     * 这里刻意不用 `@Synchronized`：那是**实例级**锁，而四条触发路径各自 new 一个
+     * UsageCollector（服务、广播、Worker、设置页），跨实例时完全挡不住。
+     * 详见 [DbLock] 的注释。
+     */
+    fun ingest(): IngestResult = DbLock.withLock { ingestExclusive() }
+
+    private fun ingestExclusive(): IngestResult {
         val started = System.currentTimeMillis()
 
         if (!Permissions.hasUsageAccess(appContext)) {
@@ -74,6 +83,8 @@ class UsageCollector(context: Context) {
         if (inserted > 0) {
             repo.rebuildSessions()
             AppInfo.syncLabels(repo, fetched.map { it.pkg })
+            // 通知界面：有新数据了。放在会话重算之后，否则界面可能读到还没更新的会话表。
+            IngestBus.notifyInserted()
         }
 
         val elapsed = System.currentTimeMillis() - started

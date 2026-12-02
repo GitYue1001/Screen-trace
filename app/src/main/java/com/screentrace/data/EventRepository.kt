@@ -219,25 +219,29 @@ class EventRepository(context: Context) {
 
     /**
      * 区间内按应用聚合。跨出区间的会话会按区间裁剪，不会把整天时长算到相邻日期上。
+     *
+     * 时间参数一律拼进 SQL，不用 `?` 绑定 —— rawQuery 只能传字符串，而 SQLite 拿
+     * 字符串和数值比较时，只有「带亲和性的列」才会自动转换：
+     * - `(end_ts - start_ts) >= '1000'`：左边是表达式，没有亲和性 → 整数恒小于文本 → 恒假，
+     *   查询静默返回空表（统计页应用排行整块消失）。
+     * - `MIN(end_ts, '1795...')`：MIN/MAX 是函数，参数不做转换 → 文本被当成更大的值当选，
+     *   区间裁剪失效，退化成 `end_ts - 区间起点` 求和（排行里出现 2000+ 小时的假数字）。
+     * 参数都是内部 Long，不存在注入问题。
      */
     fun appTotals(fromTs: Long, toTs: Long, minDurationMs: Long = MIN_SESSION_MS): List<AppUsageTotal> {
         val out = ArrayList<AppUsageTotal>(64)
         helper.readableDatabase.rawQuery(
             """
             SELECT pkg,
-                   SUM(MIN(end_ts, ?) - MAX(start_ts, ?)) AS dur,
+                   SUM(MIN(end_ts, $toTs) - MAX(start_ts, $fromTs)) AS dur,
                    COUNT(*) AS cnt
             FROM t_session
-            WHERE end_ts > ? AND start_ts < ? AND (end_ts - start_ts) >= ?
+            WHERE end_ts > $fromTs AND start_ts < $toTs AND (end_ts - start_ts) >= $minDurationMs
             GROUP BY pkg
             HAVING dur > 0
             ORDER BY dur DESC
             """.trimIndent(),
-            arrayOf(
-                toTs.toString(), fromTs.toString(),
-                fromTs.toString(), toTs.toString(),
-                minDurationMs.toString()
-            )
+            null
         ).use { c ->
             while (c.moveToNext()) {
                 out += AppUsageTotal(c.getString(0), c.getLong(1), c.getInt(2))
@@ -283,7 +287,7 @@ class EventRepository(context: Context) {
 
     // ---------------------------------------------------------------- 维护
 
-    fun pruneBefore(cutoffTs: Long): Int {
+    fun pruneBefore(cutoffTs: Long): Int = DbLock.withLock {
         val db = helper.writableDatabase
         var removed = 0
         db.transaction {
@@ -291,10 +295,10 @@ class EventRepository(context: Context) {
             delete("t_session", "end_ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_screen", "end_ts < ?", arrayOf(cutoffTs.toString()))
         }
-        return removed
+        removed
     }
 
-    fun clearAll() {
+    fun clearAll() = DbLock.withLock {
         val db = helper.writableDatabase
         db.transaction {
             delete("t_event", null, null)

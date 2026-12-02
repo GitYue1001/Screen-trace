@@ -1,0 +1,27 @@
+package com.screentrace.collect
+
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+/**
+ * 「有新事件写进库了」的进程内信号。
+ *
+ * 采集服务与界面在同一个进程里，所以不需要跨进程广播（还要处理 Android 14 的注册约束）；
+ * 也不需要在界面里定时轮询——没有新数据时的刷新纯属空转。
+ * 只有真的写入了事件才通知，界面收到后按自己的生命周期决定要不要重新查询。
+ */
+object IngestBus {
+
+    private val _inserted = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+
+    /** 采集写入新事件后发射。没有订阅者时直接丢弃，不留积压。 */
+    val inserted = _inserted.asSharedFlow()
+
+    fun notifyInserted() {
+        _inserted.tryEmit(Unit)
+    }
+}

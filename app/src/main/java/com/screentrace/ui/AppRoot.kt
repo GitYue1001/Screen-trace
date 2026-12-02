@@ -38,8 +38,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.screentrace.collect.CollectorService
+import com.screentrace.collect.IngestBus
 import com.screentrace.collect.Permissions
 import com.screentrace.ui.screens.AppDetailScreen
 import com.screentrace.ui.screens.PermissionGate
@@ -78,6 +80,15 @@ fun AppRoot() {
 
     LaunchedEffect(Unit) {
         vm.message.collect { snackbar.showSnackbar(it) }
+    }
+
+    // 采集器写入新事件 → 界面重新查询。
+    // 只在 RESUMED 时收集：服务熄屏后也会每 5 分钟跑一轮，后台跟着重算是纯浪费。
+    // 之前只有 ON_RESUME 刷新，导致「应用一直开着时停留在 0 秒」，要退到后台再回来才对。
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            IngestBus.inserted.collect { vm.refreshAll() }
+        }
     }
 
     // 权限就绪且开关打开时，确保常驻服务在跑
