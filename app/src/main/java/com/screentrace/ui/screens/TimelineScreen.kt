@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -64,9 +66,13 @@ fun TimelineScreen(
 ) {
     var showPicker by remember { mutableStateOf(false) }
     var focusHour by remember { mutableIntStateOf(-1) }
+    val listState = rememberLazyListState()
 
     // 换日期后旧的高亮小时没有意义，清掉
     LaunchedEffect(ui.date) { focusHour = -1 }
+
+    // 切换筛选后列表内容整体换掉了，回到顶部；否则会停在旧的滚动位置上看着像空了
+    LaunchedEffect(focusHour, ui.date) { listState.scrollToItem(0) }
 
     // 选中某小时后只保留与该小时相交的记录。
     // 熄屏 / 无采集段也要按区间判断而不是按起点：22:00 开始的整夜熄屏，
@@ -75,35 +81,37 @@ fun TimelineScreen(
     val hourEnd = hourStart + 3_600_000L
     val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
 
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 20.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        item(key = "datebar") {
-            DateBar(
-                date = ui.date,
-                onPrev = { vm.shiftDate(-1) },
-                onNext = { vm.shiftDate(1) },
-                onPick = { showPicker = true }
-            )
-        }
-        item(key = "hero") {
-            DayHero(
-                ui = ui,
-                focusHour = focusHour,
-                onSelectHour = { hour -> focusHour = if (focusHour == hour) -1 else hour }
-            )
-            Spacer(Modifier.height(6.dp))
-        }
+    // 日期条和概览卡固定，只有下面的记录列表滚动
+    Column(Modifier.fillMaxSize()) {
+        DateBar(
+            date = ui.date,
+            onPrev = { vm.shiftDate(-1) },
+            onNext = { vm.shiftDate(1) },
+            onPick = { showPicker = true }
+        )
+        DayHero(
+            ui = ui,
+            focusHour = focusHour,
+            onSelectHour = { hour -> focusHour = if (focusHour == hour) -1 else hour }
+        )
+        Spacer(Modifier.height(6.dp))
 
-        if (rows.isEmpty()) {
-            item(key = "empty") { EmptyDay(ui, focusHour) }
-        } else {
-            items(rows, key = { keyOf(it) }) { row ->
-                when (row) {
-                    is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
-                    is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
-                    is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            if (rows.isEmpty()) {
+                item(key = "empty") { EmptyDay(ui, focusHour) }
+            } else {
+                items(rows, key = { keyOf(it) }) { row ->
+                    when (row) {
+                        is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
+                        is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
+                        is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                    }
                 }
             }
         }
