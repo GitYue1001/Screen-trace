@@ -31,11 +31,17 @@
     <!--
       使用 queries 而非 QUERY_ALL_PACKAGES：
       只为解析桌面上可见的应用名称与图标，范围最小化。
+      LAUNCHER 覆盖普通应用；HOME 单独补一条，因为桌面启动器声明的是 MAIN/HOME，
+      不声明就在本进程里不可见，getApplicationLabel 返回 null 后退回显示原始包名。
     -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 

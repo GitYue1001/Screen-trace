@@ -52,12 +52,19 @@ object Fmt {
         LocalDateTime.ofInstant(Instant.ofEpochMilli(ts), zone)
             .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 
-    /** 「今天 / 昨天 / 11月29日 周六」 */
-    fun dayLabel(date: LocalDate, today: LocalDate = LocalDate.now()): String = when (date) {
-        today -> "今天"
-        today.minusDays(1) -> "昨天"
-        today.plusDays(1) -> "明天"
-        else -> "${md(date)} ${weekday(date)}"
+    /**
+     * 「今天 / 昨天 / 11月29日 周六」
+     *
+     * 前天起直接给日期，不再说「前天」——三天前的相对说法需要心算，
+     * 具体日期反而更快。跨年时补上年份：保留期可以设到 1 年或永久，
+     * 只写「11月30日」在 1 月会指代不明。
+     */
+    fun dayLabel(date: LocalDate, today: LocalDate = LocalDate.now()): String {
+        if (date == today) return "今天"
+        if (date == today.minusDays(1)) return "昨天"
+        if (date == today.plusDays(1)) return "明天"
+        val body = "${md(date)} ${weekday(date)}"
+        return if (date.year == today.year) body else "${date.year}年$body"
     }
 
     fun weekday(date: LocalDate): String = when (date.dayOfWeek.value) {
