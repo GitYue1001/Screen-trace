@@ -1,0 +1,153 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+# 同一分支的新提交会取消上一次仍在跑的构建，避免排队堆积
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 仓库里的 distributionUrl 指向腾讯镜像（为国内本地开发准备），
+      # GitHub 的 runner 在海外，改成官方地址下载更快也更稳。
+      - name: Prepare Gradle wrapper
+        run: |
+          sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip|' \
+            gradle/wrapper/gradle-wrapper.properties
+          grep distributionUrl gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components
+        run: |
+          yes | sdkmanager --install \
+            "platforms;android-37.1" \
+            "build-tools;37.0.0" \
+            "build-tools;36.0.0" \
+            "platform-tools"
+          sdkmanager --list_installed
+
+      # 没有配置 release 密钥时，Gradle 会用 ~/.android/debug.keystore。
+      # 该文件默认每次构建随机生成，缓存住才能保证多次构建签名一致、可覆盖安装。
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-${{ github.repository }}
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.0.0"
+          fi
+          echo "name=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "解析版本: ${VERSION} (versionCode=${GITHUB_RUN_NUMBER})"
+
+      - name: Decode release keystore
+        env:
+          KS_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_BASE64" ]; then
+            echo "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ST_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "已载入 release 密钥"
+          else
+            echo "::notice::未配置 RELEASE_KEYSTORE_BASE64，本次使用 debug 密钥签名"
+          fi
+
+      - name: Build release APK
+        env:
+          ST_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          ST_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          ST_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ST_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ST_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --console=plain --stacktrace
+
+      - name: Collect and verify APK
+        id: apk
+        run: |
+          chmod +x gradlew || true
+          VERSION="${{ steps.ver.outputs.name }}"
+          CODE="${{ steps.ver.outputs.code }}"
+          OUT="dist/ScreenTrace-v${VERSION}-${CODE}.apk"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "$OUT"
+
+          BT="$ANDROID_HOME/build-tools/37.0.0"
+          "$BT/apksigner" verify --print-certs "$OUT" | head -5
+          "$BT/aapt2" dump badging "$OUT" | grep -E '^package|application-label:'
+
+          # 隐私断言：未申请 INTERNET 权限
+          if "$BT/aapt2" dump badging "$OUT" | grep -q "android.permission.INTERNET"; then
+            echo "::error::APK 意外声明了 INTERNET 权限"
+            exit 1
+          fi
+
+          SIZE=$(du -h "$OUT" | cut -f1)
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ScreenTrace v${VERSION}"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 版本 | \`${VERSION}\` (versionCode ${CODE}) |"
+            echo "| 体积 | ${SIZE} |"
+            echo "| 包名 | \`com.screentrace\` |"
+            echo "| INTERNET 权限 | 未申请 |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenTrace-v${{ steps.ver.outputs.name }}-${{ steps.ver.outputs.code }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.file }}
+          generate_release_notes: true
+          body: |
+            ScreenTrace ${{ github.ref_name }}
+
+            - 版本：`${{ steps.ver.outputs.name }}` (versionCode ${{ steps.ver.outputs.code }})
+            - 体积：${{ steps.apk.outputs.size }}
+            - 安装：下载下方 APK 直接安装；首次安装后需在「设置 → 特殊应用权限 → 使用情况访问」中为「屏迹」授权

@@ -1,7 +1,10 @@
 # 屏迹 ScreenTrace
 
+[![Build APK](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml/badge.svg)](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml)
+
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长。
 
+- 版本：`1.0.0`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
@@ -33,14 +36,62 @@ Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用�
 | debug | `app/build/outputs/apk/debug/app-debug.apk` | 19.8 MB |
 | release | `app/build/outputs/apk/release/app-release.apk` | 1.64 MB |
 
-release 变体复用 debug 签名（`signingConfig = signingConfigs.getByName("debug")`），
+release 变体默认复用 debug 签名（`signingConfig = signingConfigs.getByName("debug")`），
 因此可直接侧载安装，不需要配置正式密钥库。**体积差异全部来自 R8**：debug 不做任何
 压缩，`material-icons-extended` 的数千个图标类都会进包；release 只保留实际引用的那几个。
+
+如果配置了 release 密钥库（见下节），release 会自动改用真实密钥签名。
 
 也可以用 Android Studio 打开项目根目录，等待 Gradle Sync 完成后点 Run。
 
 > 依赖仓库已在 `settings.gradle.kts` 中优先指向阿里云镜像，`google()` / `mavenCentral()`
 > 作为兜底。如果 Sync 时报某个依赖找不到，通常是镜像同步延迟，稍后重试即可。
+
+---
+
+## 自动构建（GitHub Actions）
+
+`.github/workflows/build.yml`：推送到 `main`、提 PR、打 tag 都会自动构建 release APK。
+
+| 触发 | 产物 |
+| --- | --- |
+| push 到 `main` / PR / 手动运行 | Actions 页面「Artifacts」里的 ZIP（保留 30 天） |
+| push tag `v1.2.3` | 同上 + 自动创建 GitHub Release 并附上 APK |
+
+`versionCode` 取 CI 运行序号，保证每次产出的包都能覆盖安装；`versionName` 平时为 `1.0.0`，
+打 tag 时取 tag 去掉 `v` 的部分。
+
+工作流里做了三件容易踩坑的事，都是有原因的：
+
+- **把 `distributionUrl` 改成官方地址**。仓库里的值指向腾讯镜像（为国内本地开发准备），
+  GitHub 的 runner 在海外，官方源更快。
+- **显式安装 `platforms;android-37.1` 和 `build-tools;37.0.0`**。runner 镜像预装的 SDK 里没有
+  API 37.1，而 Compose 1.13 要求它。
+- **缓存 `~/.android/debug.keystore`**。没配 release 密钥时 Gradle 会用它签名，而该文件默认
+  每次构建随机生成 —— 不缓存的话每次签名都不同，无法覆盖安装。
+
+### 配置正式签名（可选，但建议）
+
+不配也能出包，代价是签名依赖 CI 随机生成的 debug keystore。一旦缓存失效（比如 30 天无构建），
+签名就会变，手机必须卸载重装。生成一个固定密钥并配成 Secrets 可以彻底避免：
+
+```bash
+keytool -genkeypair -v -keystore release.jks -storetype PKCS12 \
+  -keyalg RSA -keysize 2048 -validity 10950 -alias screentrace
+base64 -w0 release.jks    # Windows: certutil -encode release.jks out.txt
+```
+
+仓库 → Settings → Secrets and variables → Actions，新增 4 个：
+
+| Secret | 内容 |
+| --- | --- |
+| `RELEASE_KEYSTORE_BASE64` | 上面 base64 的整段输出 |
+| `RELEASE_KEYSTORE_PASSWORD` | keystore 密码 |
+| `RELEASE_KEY_ALIAS` | `screentrace` |
+| `RELEASE_KEY_PASSWORD` | key 密码（PKCS12 通常与上面相同） |
+
+**`release.jks` 不要提交到仓库**（已在 `.gitignore` 中排除）。密钥丢了就无法给自己的应用做覆盖升级，
+务必另行备份。
 
 ---
 

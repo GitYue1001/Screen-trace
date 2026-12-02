@@ -1,10 +1,41 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File
 
 plugins {
     // AGP 9 起内置 Kotlin 支持，不再需要 org.jetbrains.kotlin.android
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+/**
+ * 版本号。
+ *
+ * 本地构建固定为 1.0.0 / 1；CI 通过环境变量注入：
+ * - 打 tag（v1.2.3）时 versionName 取 tag 去掉 v
+ * - versionCode 取 CI 运行序号，保证每次产出的包都能覆盖安装
+ */
+val appVersionName: String =
+    System.getenv("ST_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val appVersionCode: Int =
+    System.getenv("ST_VERSION_CODE")?.toIntOrNull() ?: 1
+
+/**
+ * release 签名来源。
+ *
+ * 四个环境变量齐全且密钥文件存在 → 用真实 release 密钥（CI 推荐，签名稳定、可覆盖安装）；
+ * 否则回退到 debug 密钥 —— 自用侧载不追求密钥保密，但由此产生的包与本机 debug 包可覆盖。
+ */
+fun envOrNull(key: String): String? = System.getenv(key)?.takeIf { it.isNotBlank() }
+
+val releaseKeystorePath = envOrNull("ST_RELEASE_KEYSTORE")
+val releaseKeystorePass = envOrNull("ST_RELEASE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = envOrNull("ST_RELEASE_KEY_ALIAS")
+val releaseKeyPass = envOrNull("ST_RELEASE_KEY_PASSWORD")
+val useReleaseSigning = releaseKeystorePath != null &&
+    File(releaseKeystorePath).exists() &&
+    releaseKeystorePass != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPass != null
 
 android {
     namespace = "com.screentrace"
@@ -15,8 +46,19 @@ android {
         applicationId = "com.screentrace"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    signingConfigs {
+        if (useReleaseSigning) {
+            create("release") {
+                storeFile = File(releaseKeystorePath!!)
+                storePassword = releaseKeystorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
     }
 
     buildTypes {
@@ -24,8 +66,12 @@ android {
             isMinifyEnabled = false
         }
         release {
-            // 自用侧载：复用 debug 签名，同时开启 R8 压缩与资源裁剪
-            signingConfig = signingConfigs.getByName("debug")
+            // 有 release 密钥就用它，否则复用 debug 密钥（自用侧载）
+            signingConfig = if (useReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
