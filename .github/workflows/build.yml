@@ -155,15 +155,41 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Release 正文直接写本版内容，而不是只放一个 changelog 链接。
+      # 内容唯一来源是仓库根的 CHANGELOG.md：缺对应版本段落就失败，避免发出空正文的 Release。
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${{ steps.ver.outputs.name }}"
+          awk -v v="$VERSION" '
+            $0 ~ ("^## " v "[[:space:]]*$") { inside = 1; next }
+            inside && /^## / { exit }
+            inside { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/changes.md"
+          if [ ! -s "$RUNNER_TEMP/changes.md" ]; then
+            echo "::error::CHANGELOG.md 里找不到 ${VERSION} 的段落，先补上再发版"
+            exit 1
+          fi
+          {
+            echo "## 本次更新"
+            echo ""
+            cat "$RUNNER_TEMP/changes.md"
+            echo ""
+            echo "---"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 版本 | \`${VERSION}\` (versionCode ${{ steps.ver.outputs.code }}) |"
+            echo "| 体积 | ${{ steps.apk.outputs.size }} |"
+            echo "| 包名 | \`com.screentrace\` |"
+            echo "| INTERNET 权限 | 未申请 |"
+            echo ""
+            echo "下载下方 APK 直接安装。首次安装后需在「设置 → 特殊应用权限 → 使用情况访问」中为「屏迹」授权。"
+          } > "$RUNNER_TEMP/release-notes.md"
+
       - name: Attach APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.apk.outputs.file }}
-          generate_release_notes: true
-          body: |
-            ScreenTrace ${{ github.ref_name }}
-
-            - 版本：`${{ steps.ver.outputs.name }}` (versionCode ${{ steps.ver.outputs.code }})
-            - 体积：${{ steps.apk.outputs.size }}
-            - 安装：下载下方 APK 直接安装；首次安装后需在「设置 → 特殊应用权限 → 使用情况访问」中为「屏迹」授权
+          body_path: ${{ runner.temp }}/release-notes.md
