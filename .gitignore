@@ -3,6 +3,9 @@
 build/
 !gradle/wrapper/gradle-wrapper.jar
 
+# Android Studio 自动生成，会把构建锁到本机 JDK 25，而 CI 用 JDK 21
+gradle/gradle-daemon-jvm.properties
+
 # 本地配置（含本机 SDK 绝对路径，不应入库）
 local.properties
 
