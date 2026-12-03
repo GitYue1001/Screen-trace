@@ -104,14 +104,16 @@ jobs:
             echo "::notice::未配置 RELEASE_KEYSTORE_BASE64，本次使用 debug 密钥签名"
           fi
 
-      - name: Build release APK
+      # 单测放在构建之前：合成器断言失败就没必要再打 Release 包。
+      # 这是纯 JVM 测试（:app:testDebugUnitTest），不需要模拟器。
+      - name: Run unit tests and build release APK
         env:
           ST_VERSION_NAME: ${{ steps.ver.outputs.name }}
           ST_VERSION_CODE: ${{ steps.ver.outputs.code }}
           ST_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           ST_RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           ST_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain --stacktrace
 
       - name: Collect and verify APK
         id: apk
