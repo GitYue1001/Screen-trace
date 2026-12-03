@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  4×2 卡片声明。
+  minsize 按官方公式：(格数 × 70) - 30 → 宽 4 格 = 250dp，高 2 格 = 110dp。
+  targetCellWidth/Height 与 description/previewLayout 是 API 31+ 属性，低版本系统会忽略。
+  updatePeriodMillis 取 30 分钟（系统下限），这是卡片不依赖应用进程也能自更新的保底。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_desc_4x2"
+    android:initialLayout="@layout/widget_trace_4x2"
+    android:maxResizeHeight="220dp"
+    android:maxResizeWidth="420dp"
+    android:minHeight="110dp"
+    android:minResizeHeight="90dp"
+    android:minResizeWidth="180dp"
+    android:minWidth="250dp"
+    android:previewLayout="@layout/widget_trace_4x2"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

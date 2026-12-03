@@ -5,4 +5,12 @@
     <string name="collector_channel_desc">保持屏幕与使用记录持续采集</string>
     <string name="collector_notify_title">屏迹正在记录</string>
     <string name="collector_notify_text">屏幕亮灭与应用切换将被保存到本机</string>
+
+    <!-- 桌面 / 负一屏小组件 -->
+    <string name="widget_name_4x2">今日概览</string>
+    <string name="widget_name_2x2">今日亮屏</string>
+    <string name="widget_desc_4x2">今日亮屏时长与 24 小时分布</string>
+    <string name="widget_desc_2x2">今日亮屏时长与分布</string>
+    <string name="widget_title_today">屏迹 · 今天</string>
+    <string name="widget_title_short">屏迹 · 今日亮屏</string>
 </resources>

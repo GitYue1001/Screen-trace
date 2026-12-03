@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.screentrace.data.EventRepository
 import com.screentrace.data.Prefs
+import com.screentrace.widget.WidgetRenderer
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,6 +44,8 @@ class CollectWorker(
         return try {
             UsageCollector(ctx).ingest()
             pruneIfNeeded(ctx, prefs)
+            // 卡片跟着补采一起刷新。没有添加卡片时这里只会查两次空 id 数组，开销为零
+            WidgetRenderer.updateAll(ctx)
             Result.success()
         } catch (t: Throwable) {
             prefs.lastIngestError = t.message ?: t.javaClass.simpleName

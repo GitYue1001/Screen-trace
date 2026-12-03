@@ -2,4 +2,13 @@
 <resources>
     <color name="window_background">#FFF7F8FA</color>
     <color name="ic_launcher_background">#FF1F2937</color>
+
+    <!-- 小组件配色（浅色）。深色覆盖见 values-night/colors.xml。 -->
+    <color name="widget_card_bg">#FFFFFFFF</color>
+    <color name="widget_title">#FF5F5E5A</color>
+    <color name="widget_value">#FF2C2C2A</color>
+    <color name="widget_caption">#FF888780</color>
+    <color name="widget_bar">#FF378ADD</color>
+    <color name="widget_bar_empty">#FFEEEDFE</color>
+    <color name="widget_grid">#FFE4E3EF</color>
 </resources>

@@ -16,6 +16,7 @@ import com.screentrace.data.ScreenSession
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
 import com.screentrace.util.Fmt
+import com.screentrace.util.Hourly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -438,20 +439,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 把 [start, end) 按自然小时切片累加到 out[0..23]，只保留与 [lo, hi) 相交的部分。 */
-    private fun addHourSlices(out: LongArray, start: Long, end: Long, lo: Long, hi: Long) {
-        var t = maxOf(start, lo)
-        val limit = minOf(end, hi)
-        var guard = 0
-        while (t < limit && guard < 96) {
-            guard++
-            val zdt = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault())
-            val nextHour = zdt.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant().toEpochMilli()
-            val segEnd = minOf(limit, nextHour)
-            if (segEnd <= t) break
-            out[zdt.hour] += segEnd - t
-            t = segEnd
-        }
-    }
+    private fun addHourSlices(out: LongArray, start: Long, end: Long, lo: Long, hi: Long) =
+        Hourly.bucket(out, start, end, lo, hi)
 
     companion object {
         /** 小于 1 分钟的间隙不单独成行，避免列表被碎片撑爆 */

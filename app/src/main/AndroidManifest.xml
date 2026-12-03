@@ -101,6 +101,31 @@
             </intent-filter>
         </receiver>
 
+        <!-- 桌面 / 负一屏卡片。用标准 AppWidget：不依赖 OPPO 授权码，桌面一定能加 -->
+        <receiver
+            android:name=".widget.TraceWidget4x2"
+            android:exported="false"
+            android:label="@string/widget_name_4x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_trace_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TraceWidget2x2"
+            android:exported="false"
+            android:label="@string/widget_name_2x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_trace_2x2_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
