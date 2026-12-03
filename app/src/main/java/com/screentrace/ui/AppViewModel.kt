@@ -234,20 +234,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 在详情页内切换日期（−1 / +1 天）。
-     *
-     * 刻意不同步 selectedDate：详情页是「钻进某个应用」的局部视图，
-     * 在这里翻日期不应该悄悄改动你返回后看到的时间线。返回仍然回到进入时的位置。
-     * 未来日期不开放——那一段必然没有数据，翻过去只会看到空白。
-     */
-    fun shiftDetailDate(delta: Int) {
-        val cur = detail.value ?: return
-        val next = cur.date.plusDays(delta.toLong())
-        if (next.isAfter(LocalDate.now())) return
-        viewModelScope.launch { loadDetail(cur.pkg, next) }
-    }
-
-    /**
      * 详情页内直接选日期（日期选择器、左右箭头、横滑停稳）。
      *
      * 命中缓存立即换页：箭头翻一天不该先闪一个「正在读取」。
