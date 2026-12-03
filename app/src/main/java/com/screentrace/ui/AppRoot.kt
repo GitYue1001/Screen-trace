@@ -154,10 +154,9 @@ fun AppRoot() {
                 val d = detail
                 when {
                     d != null -> AppDetailScreen(
+                        vm = vm,
                         ui = d,
-                        onBack = vm::closeDetail,
-                        onShiftDate = vm::shiftDetailDate,
-                        onPickDate = vm::selectDetailDate
+                        onBack = vm::closeDetail
                     )
                     tab == 0 -> TimelineScreen(
                         vm = vm,

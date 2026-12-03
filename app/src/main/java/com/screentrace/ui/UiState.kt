@@ -123,7 +123,9 @@ data class AppDetailUi(
     val daySessionCount: Int,
     val sessions: List<AppSessionUi>,
     val weekTrend: List<DailyPoint>,
-    val weekTotalMs: Long
+    val weekTotalMs: Long,
+    /** 横滑到还没取到数据的邻页：显示读取中，而不是先摆一个「0 秒」再被顶掉 */
+    val loading: Boolean = false
 )
 
 data class SettingsUi(

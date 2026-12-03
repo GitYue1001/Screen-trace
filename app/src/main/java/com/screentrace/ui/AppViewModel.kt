@@ -59,6 +59,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val detail = MutableStateFlow<AppDetailUi?>(null)
 
     /**
+     * 按「应用 + 日期」缓存的详情页数据，供左右滑动时相邻页直接渲染。
+     *
+     * 键带上包名：详情页同一时刻只看一个应用，切换应用时旧应用的条目会在下次写入时被清掉，
+     * 不会随着看过的应用越来越多无限增长。
+     */
+    val detailCache = MutableStateFlow<Map<Pair<String, LocalDate>, AppDetailUi>>(emptyMap())
+
+    /** 详情页正在异步加载的「应用 + 日期」，避免滑动中同一页被反复查库。 */
+    private val loadingDetailDays: MutableSet<Pair<String, LocalDate>> = ConcurrentHashMap.newKeySet()
+
+
+    /**
      * 详情页请求序号。
      * 连点日期左右箭头会并发发起多次查询，而 IO 线程完成顺序不保证与发起顺序一致；
      * 只让「最后一次请求」写回 UI，否则会出现点两下停在中间那天、或者旧数据覆盖新数据。
@@ -188,6 +200,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAllData() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { repo.clearAll() }
+            // 日缓存必须跟着清：否则滑回邻页还会把刚删掉的记录画出来。
+            // 必须在 refreshAll 之前清，让它把当前这天重新查一遍。
+            dayCache.value = emptyMap()
+            detailCache.value = emptyMap()
             _message.emit("已清空全部记录")
             refreshAll()
         }
@@ -212,6 +228,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 若沿用时间线停留的旧日期，会出现「点的是 30 天排行，进去却是三周前那天」的错位。
      */
     fun openDetail(pkg: String, date: LocalDate = selectedDate.value) {
+        // 命中缓存先摆上，再后台刷新一次：隔壁那天刚看过，不该为了看一眼再等一次查询
+        detailCache.value[pkg to date]?.let { detail.value = it }
         viewModelScope.launch { loadDetail(pkg, date) }
     }
 
@@ -229,12 +247,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { loadDetail(cur.pkg, next) }
     }
 
-    /** 详情页内直接选日期（日期选择器）。 */
+    /**
+     * 详情页内直接选日期（日期选择器、左右箭头、横滑停稳）。
+     *
+     * 命中缓存立即换页：箭头翻一天不该先闪一个「正在读取」。
+     * 未命中才查库，查询结果由 [loadDetail] 里的请求序号保证不会被旧结果覆盖。
+     */
     fun selectDetailDate(date: LocalDate) {
         val cur = detail.value ?: return
         if (date.isAfter(LocalDate.now())) return
         if (date == cur.date) return
+        detailCache.value[cur.pkg to date]?.let {
+            detail.value = it
+            return
+        }
         viewModelScope.launch { loadDetail(cur.pkg, date) }
+    }
+
+    /** 保证这一天的详情已在缓存里，供横滑预览的邻页直接渲染。命中缓存必须立刻返回。 */
+    fun ensureDetail(pkg: String, date: LocalDate) {
+        if (date.isAfter(LocalDate.now())) return
+        val key = pkg to date
+        if (detailCache.value.containsKey(key)) return
+        if (!loadingDetailDays.add(key)) return
+        viewModelScope.launch {
+            try {
+                loadDetail(pkg, date)
+            } finally {
+                loadingDetailDays.remove(key)
+            }
+        }
+    }
+
+    /** 预取详情页前后一天，让手指滑到邻页时内容已经在了。 */
+    fun prefetchDetailAround(pkg: String, date: LocalDate) {
+        ensureDetail(pkg, date.minusDays(1))
+        ensureDetail(pkg, date.plusDays(1))
     }
 
     fun closeDetail() {
@@ -487,8 +535,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             weekTotalMs = weekTrend.sumOf { it.value }
         )
         // 已有更新的一次请求发出，本次结果作废，避免快速翻页时旧数据覆盖新数据
-        if (seq != detailSeq.get()) return@withContext
-        withContext(Dispatchers.Main) { detail.value = ui }
+        withContext(Dispatchers.Main) {
+            // 缓存不受请求序号约束：这些数据本身有效，邻页预取正是靠它拿到内容。
+            // 只有「当前页」的写回权留给最后一次请求。
+            val lo = date.minusDays(CACHE_DAYS)
+            val hi = date.plusDays(CACHE_DAYS)
+            detailCache.update { c ->
+                c.filterKeys { it.first == pkg && !it.second.isBefore(lo) && !it.second.isAfter(hi) } +
+                    ((pkg to date) to ui)
+            }
+            if (seq == detailSeq.get()) detail.value = ui
+        }
     }
 
     // ------------------------------------------------------------------ 设置
