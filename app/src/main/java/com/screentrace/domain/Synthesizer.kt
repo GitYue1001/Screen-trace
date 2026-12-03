@@ -143,6 +143,9 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                         } else {
                             // 应用内 Activity 跳转（cls 变了）→ 无论间隔多久都延续同一会话；
                             // cls 未变但间隔极短 → 系统抖动的假 PAUSE，同样合并。
+                            // 前台已经换成新 Activity，curCls 必须跟着走：否则接下来旧 Activity
+                            // 的 STOP 会被误判成「当前页面的 STOP」，会话照样被切断。
+                            if (e.cls.isNotEmpty()) curCls = e.cls
                             clearPending()
                         }
                     } else {
@@ -172,9 +175,18 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                 EventKind.APP_STOP -> {
                     if (e.pkg.isEmpty()) continue
                     if (curPkg == e.pkg) {
-                        val endTs = pauseTs ?: ts
-                        flushApp(endTs, EndReason.LEFT_APP)
-                        clearPending()
+                        // 应用内 Activity 跳转时，旧 Activity 的 STOPPED 常常排在新 Activity
+                        // 已经 RESUMED 之后（PAUSE a1 → RESUME a2 → STOP a1）。此时前台已经是
+                        // 另一个 Activity，拿这条 STOP 去结束会话，会把一次连续使用切成两条
+                        // 几百毫秒的碎片——实测 60 秒的使用只剩 0.6 秒。
+                        // 只有当 STOP 的页面就是当前前台页面时，才认为应用真的结束了。
+                        val staleActivity =
+                            e.cls.isNotEmpty() && curCls.isNotEmpty() && e.cls != curCls
+                        if (!staleActivity) {
+                            val endTs = pauseTs ?: ts
+                            flushApp(endTs, EndReason.LEFT_APP)
+                            clearPending()
+                        }
                     }
                 }
 

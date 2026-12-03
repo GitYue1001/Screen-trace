@@ -149,7 +149,7 @@ object WidgetRenderer {
         val full = layoutId == R.layout.widget_trace_4x2
         rv.setTextViewText(
             R.id.widget_duration,
-            if (full) cardDuration(snapshot.screenOnMs) else Fmt.durationCompact(snapshot.screenOnMs)
+            if (full) Fmt.duration(snapshot.screenOnMs) else Fmt.durationCompact(snapshot.screenOnMs)
         )
         if (full) {
             rv.setTextViewText(R.id.widget_updated, "${Fmt.hm(snapshot.updatedAt)} 更新")
@@ -157,23 +157,6 @@ object WidgetRenderer {
 
         rv.setOnClickPendingIntent(R.id.widget_root, openApp(context))
         return rv
-    }
-
-    /**
-     * 卡片上的时长文案，和列表页的 [Fmt.duration] 刻意分开：
-     * 那个在不足 1 小时时会输出「51 分 2 秒」，放在卡片的大数字上很业余。
-     * 卡片一律精确到分钟：满 1 小时给「x 小时 y 分」，不足 1 小时给「x 分」。
-     */
-    private fun cardDuration(ms: Long): String {
-        val totalMin = ms / 60_000
-        if (totalMin <= 0L) return "0 分"
-        val h = totalMin / 60
-        val m = totalMin % 60
-        return when {
-            h > 0 && m > 0 -> "$h 小时 $m 分"
-            h > 0 -> "$h 小时"
-            else -> "$m 分"
-        }
     }
 
     private fun openApp(context: Context): PendingIntent {

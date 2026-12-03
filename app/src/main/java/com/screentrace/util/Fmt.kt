@@ -87,7 +87,7 @@ object Fmt {
         return when {
             h > 0 && m > 0 -> "$h 小时 $m 分"
             h > 0 -> "$h 小时"
-            m > 0 -> "$m 分 $s 秒"
+            m > 0 -> "$m 分"
             else -> "$s 秒"
         }
     }

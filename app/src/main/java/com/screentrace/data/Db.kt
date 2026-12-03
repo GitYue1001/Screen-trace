@@ -103,11 +103,17 @@ class Db private constructor(context: Context) :
             db.execSQL("DELETE FROM t_session")
             db.execSQL("DELETE FROM t_screen")
         }
+        if (oldVersion < 3) {
+            // v3：修 APP_STOP 误判——旧 Activity 的 STOPPED 会把一次连续使用切成多条碎片。
+            // 同上，清空派生表让下次 ingest() 从 t_event 重算，已有碎片一并修正。
+            db.execSQL("DELETE FROM t_session")
+            db.execSQL("DELETE FROM t_screen")
+        }
     }
 
     companion object {
         private const val NAME = "screentrace.db"
-        private const val VERSION = 2
+        private const val VERSION = 3
 
         @Volatile
         private var instance: Db? = null
