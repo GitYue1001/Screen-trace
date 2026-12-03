@@ -40,6 +40,11 @@ data class SynthResult(
  *
  * 4. **零长度与瞬时事件**。兜底截断可能产生 start == end 的空会话。
  *    解法：直接丢弃，不让脏数据进入统计。
+ *
+ * 5. **熄屏之后还有 RESUMED**。锁屏流程里 ROM 常会顺手 resume 一下桌面
+ *    （`SCREEN_NON_INTERACTIVE` 之后紧跟 launcher 的 `ACTIVITY_RESUMED`）。
+ *    若照单全收，会凭空开出一条永不闭合的会话，界面上写着「系统桌面 · 进行中」，
+ *    而屏幕其实早就灭了。解法：跟踪屏幕状态，灭屏期间的 RESUMED 一律丢弃。
  */
 class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
 
@@ -54,6 +59,14 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
 
         // 当前打开的屏幕点亮会话
         var curScreenStart: Long? = null
+
+        /**
+         * 屏幕是否亮着。三态：
+         * - `null`：重算窗口内还没出现过亮灭事件，**不知道**——此时不拦截，
+         *   否则从半路起算的窗口会把正常的切应用误判成「熄屏期间的事件」；
+         * - `true` / `false`：已知。
+         */
+        var screenOn: Boolean? = null
 
         // 「待定暂停点」：只记录，不立即闭合
         var pauseTs: Long? = null
@@ -109,8 +122,16 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
             when (e.kind) {
                 EventKind.SCREEN_ON -> {
                     flushScreen(ts, EndReason.UNKNOWN)
-                    pauseTs?.let { flushApp(it, EndReason.LEFT_APP) }
-                    clearPending()
+                    val pending = pauseTs
+                    if (pending != null) {
+                        flushApp(pending, EndReason.LEFT_APP)
+                        clearPending()
+                    } else if (curPkg != null) {
+                        // 兜底：熄屏事件丢了，会话跨着一次熄屏还没收尾。
+                        // 不能让它接着算——那段时间屏幕是黑的。
+                        flushApp(ts, EndReason.UNKNOWN)
+                    }
+                    screenOn = true
                     curScreenStart = ts
                 }
 
@@ -123,10 +144,17 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                         flushApp(ts, EndReason.SCREEN_OFF)
                     }
                     flushScreen(ts, EndReason.SCREEN_OFF)
+                    screenOn = false
                 }
 
                 EventKind.APP_RESUME -> {
                     if (e.pkg.isEmpty()) continue
+                    // 屏幕黑着时不存在「前台应用」。这条 RESUMED 是 ROM 在锁屏流程里
+                    // 顺手 resume 了一下桌面之类的产物（实测 ColorOS 就会这样：
+                    // SCREEN_NON_INTERACTIVE 之后紧跟一条 launcher 的 ACTIVITY_RESUMED）。
+                    // 若照单全收，就会凭空开出一条永不闭合的会话，时间线上写着
+                    // 「系统桌面 · 进行中」，而屏幕其实早就灭了。
+                    if (screenOn == false) continue
                     val pending = pauseTs
                     if (curPkg == e.pkg) {
                         if (pending != null &&
@@ -195,6 +223,8 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
                     flushApp(endTs, EndReason.SHUTDOWN)
                     flushScreen(ts, EndReason.SHUTDOWN)
                     clearPending()
+                    // 关机后必定是灭屏；开机后状态未知，交给随后的 SCREEN_ON 判定
+                    screenOn = if (e.kind == EventKind.DEVICE_SHUTDOWN) false else null
                 }
             }
         }

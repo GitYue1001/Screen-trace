@@ -209,11 +209,15 @@ fun AppDetailScreen(
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "${Fmt.hm(s.start)} – ${if (s.ongoing) "现在" else Fmt.hm(s.end)}",
+                                    text = "${Fmt.hm(s.start)} – " + when {
+                                        s.stale -> "${Fmt.hm(s.end)}（数据止于此）"
+                                        s.ongoing -> "现在"
+                                        else -> Fmt.hm(s.end)
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (s.ongoing) {
+                                if (s.ongoing && !s.stale) {
                                     Spacer(Modifier.width(6.dp))
                                     EndChip("进行中", MaterialTheme.colorScheme.secondaryContainer)
                                 }

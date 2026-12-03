@@ -25,7 +25,14 @@ data class AppSessionUi(
     val ongoing: Boolean,
     val endReason: Int,
     /** 低于 1 秒的微会话：时间线上显示，但不计入统计 */
-    val noise: Boolean
+    val noise: Boolean,
+    /**
+     * 未闭合但已经不新鲜：会话的 end（上次采集时刻）距当前超过阈值。
+     *
+     * 这种情况下「进行中 / 至现在」是假的——采集器可能被冻结或已经停了，
+     * 界面必须改口成「数据止于 xx:xx」，而不是拿一个旧快照冒充实时状态。
+     */
+    val stale: Boolean = false
 )
 
 sealed interface TimelineRow {

@@ -257,7 +257,7 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (s.ongoing) {
+                if (s.ongoing && !s.stale) {
                     Spacer(Modifier.width(6.dp))
                     OngoingChip()
                 }
@@ -265,7 +265,12 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = buildString {
-                    append(if (s.ongoing) "至现在" else "至 ${Fmt.hm(s.end)}")
+                    // stale 的会话 end 只是上次采集的时刻，写「至现在」是在骗人
+                    when {
+                        s.stale -> append("数据止于 ${Fmt.hm(s.end)}")
+                        s.ongoing -> append("至现在")
+                        else -> append("至 ${Fmt.hm(s.end)}")
+                    }
                     if (s.endReason == EndReason.SCREEN_OFF) append(" · 因熄屏结束")
                     if (s.endReason == EndReason.SWITCHED) append(" · 切换到其他应用")
                     if (s.noise) append(" · 不足 1 秒")

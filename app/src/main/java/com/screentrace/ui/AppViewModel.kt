@@ -18,6 +18,7 @@ import com.screentrace.util.CsvExport
 import com.screentrace.util.Fmt
 import com.screentrace.util.Hourly
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -60,6 +61,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ 刷新
+
+    /**
+     * 界面回到前台。
+     *
+     * 以前这里只有 [refreshAll]（纯读库），于是「刚打开屏迹」看到的永远是上一次采集
+     * 那一刻的快照：库里最后一条往往还是你切回桌面时的 RESUMED，列表就理直气壮地写着
+     * 「系统桌面 · 进行中」，而此刻真正在前台的屏迹根本还没入库。
+     *
+     * 所以回到前台必须补采。而且要补两次：系统把本应用自己的 `ACTIVITY_RESUMED`
+     * 写进 UsageEvents 有几百毫秒延迟，只抓一次很容易刚好漏掉它——这正是那个
+     * 「打开屏迹却显示桌面在进行中」的直接成因。
+     *
+     * 补采是静默的：不弹提示、不改采集状态，失败也不打扰用户（真正的错误由设置页展示）。
+     */
+    fun onForeground() {
+        refreshAll()
+        viewModelScope.launch {
+            silentIngest()
+            delay(INGEST_SETTLE_MS)
+            silentIngest()
+            // 不依赖 IngestBus 的通知：冷启动首帧时它的订阅可能还没建立，
+            // 那一次「有新事件」的信号会被直接丢掉，界面就停在旧快照上了。
+            refreshAll()
+        }
+    }
+
+    private suspend fun silentIngest() = withContext(Dispatchers.IO) {
+        runCatching { collector.ingest() }
+        Unit
+    }
 
     fun refreshAll() {
         viewModelScope.launch {
@@ -212,6 +243,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val screens = repo.screenSessions(dayStart, dayEnd)
         val apps = repo.appSessions(dayStart, dayEnd)
         val (minEvent, maxEvent) = repo.eventSpanIn(dayStart, dayEnd)
+        // 「进行中」的真假只在查询这一刻判断：采集器亮屏时 20 秒一轮，
+        // 超过 [ONGOING_STALE_MS] 没有新数据，说明它被冻结或停了，
+        // 库里那条未闭合会话的 end 只是上次采集的时刻，不能再写成「至现在」。
+        val nowMs = System.currentTimeMillis()
 
         val screenOnMs = screens.sumOf { overlap(it.start, it.end, dayStart, dayEnd) }
         val unlockCount = screens.count { it.start in dayStart until dayEnd }
@@ -230,7 +265,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     duration = span.second - span.first,
                     ongoing = s.ongoing,
                     endReason = s.endReason,
-                    noise = span.second - span.first < EventRepository.MIN_SESSION_MS
+                    noise = span.second - span.first < EventRepository.MIN_SESSION_MS,
+                    stale = s.ongoing && nowMs - span.second > ONGOING_STALE_MS
                 )
             )
         }
@@ -368,6 +404,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val dayStart = Fmt.startOfDay(date)
         val dayEnd = Fmt.endOfDay(date)
         val labels = repo.appLabels()
+        val nowMs = System.currentTimeMillis()
 
         val sessions = repo.appSessions(dayStart, dayEnd, pkg).mapNotNull { s ->
             val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
@@ -380,7 +417,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 duration = span.second - span.first,
                 ongoing = s.ongoing,
                 endReason = s.endReason,
-                noise = span.second - span.first < EventRepository.MIN_SESSION_MS
+                noise = span.second - span.first < EventRepository.MIN_SESSION_MS,
+                stale = s.ongoing && nowMs - span.second > ONGOING_STALE_MS
             )
         }.sortedByDescending { it.start }
 
@@ -448,6 +486,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         /** 超过这个长度的连续熄屏视为「离开手机」，不计入息屏活动时长 */
         private const val IDLE_GAP_MS = 30 * 60_000L
+
+        /**
+         * 未闭合会话多久没被更新，就不再算「进行中」。
+         *
+         * 亮屏时采集器 20 秒一轮，60 秒还没新数据基本可以判定它被系统冻结或已经停了。
+         * 阈值取 90 秒（约 4 个轮询周期），既能容忍偶发的采集抖动，
+         * 又不会让一条十几分钟前的旧快照继续冒充「至现在」。
+         */
+        private const val ONGOING_STALE_MS = 90_000L
+
+        /**
+         * 回到前台后第二次补采前的等待时间。
+         *
+         * 系统把本应用自己的 `ACTIVITY_RESUMED` 写进 UsageEvents 有几百毫秒延迟，
+         * 立刻抓一次通常拿不到它；等 1.5 秒再抓，这条会话才会出现在时间线里。
+         */
+        private const val INGEST_SETTLE_MS = 1_500L
 
         fun factory(app: Application) = viewModelFactory {
             initializer { AppViewModel(app) }

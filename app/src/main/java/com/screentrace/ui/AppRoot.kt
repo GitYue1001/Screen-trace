@@ -68,11 +68,13 @@ fun AppRoot() {
         ActivityResultContracts.RequestPermission()
     ) { vm.refreshAll() }
 
-    // 回到前台时刷新：用户可能刚从系统设置授权回来
+    // 回到前台时刷新并补采：用户可能刚从系统设置授权回来，
+    // 也可能是刚点开本应用——后者需要立刻采集，否则时间线停在上一次采集的快照上，
+    // 连「当前前台是谁」都是错的。详见 AppViewModel.onForeground。
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.refreshAll()
+            if (event == Lifecycle.Event.ON_RESUME) vm.onForeground()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
