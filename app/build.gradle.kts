@@ -120,5 +120,9 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.12.0")
 
+    // 合成器是纯 Kotlin（只依赖 Model.kt 的 data class），能直接在 JVM 上跑，
+    // 不需要 Robolectric，也不需要 instrumented test。
+    testImplementation("junit:junit:4.13.2")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
