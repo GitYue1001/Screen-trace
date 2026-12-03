@@ -72,7 +72,10 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
         var pauseTs: Long? = null
         var pauseCls = ""
 
-        var lastTs = 0L
+        // 时钟回拨保护：时间戳只增不减，逐条钳制到前一条之后。
+        // 必须在排序之前做——按 ts 排完序，序列已经天然单调，回拨的那条也早被挪到
+        // 它「看起来该在」的位置，再钳制等于钳制一条正常事件，什么都挡不住。
+        var clampedLast = 0L
 
         fun flushApp(endTs: Long, reason: Int) {
             val pkg = curPkg ?: return
@@ -108,16 +111,24 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
             pauseCls = ""
         }
 
+        // 按输入顺序钳制，保留调用方给的顺序语义（回填时可能后插入更早的事件）
+        val monotonic = rawEvents.map { e ->
+            val ts = if (e.ts < clampedLast) clampedLast else e.ts
+            clampedLast = ts
+            if (ts == e.ts) e else e.copy(ts = ts)
+        }
+
         // 同一毫秒内的多条事件需要确定顺序：先结束、再开始
-        val sorted = rawEvents.sortedWith(
+        val sorted = monotonic.sortedWith(
             compareBy({ it.ts }, { orderOf(it.kind) })
         )
 
+        // 收尾用的「最后一条事件时间」。取排序后的最大值，而不是输入的最后一条：
+        // 输入若乱序，后者未必是最大。
+        val maxTs = sorted.lastOrNull()?.ts ?: 0L
+
         for (e in sorted) {
-            // 时钟回拨保护
-            var ts = e.ts
-            if (ts < lastTs) ts = lastTs
-            lastTs = ts
+            val ts = e.ts
 
             when (e.kind) {
                 EventKind.SCREEN_ON -> {
@@ -238,7 +249,7 @@ class Synthesizer(private val now: () -> Long = System::currentTimeMillis) {
         //    最后一个未闭合的 RESUMED 会变成一条几十小时的假会话。
         //    这里是安全阀：宁可少报一段时间，也不要凭空造出 3 天的使用记录。
         //    采集恢复后会话会被重新推导，误报会自动修正。
-        val tail = minOf(maxOf(tailTs, lastTs), lastTs + MAX_ONGOING_MS)
+        val tail = minOf(maxOf(tailTs, maxTs), maxTs + MAX_ONGOING_MS)
         pauseTs?.let {
             flushApp(it, EndReason.LEFT_APP)
             clearPending()
