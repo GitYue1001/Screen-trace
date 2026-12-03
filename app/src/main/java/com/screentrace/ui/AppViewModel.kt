@@ -22,12 +22,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -40,6 +42,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val perms = MutableStateFlow(PermUi(false, false, false))
     val selectedDate = MutableStateFlow(LocalDate.now())
     val timeline = MutableStateFlow(TimelineUi.empty(LocalDate.now(), loading = true))
+
+    /**
+     * 按日期缓存的时间线，供左右滑动时相邻页直接渲染。
+     *
+     * 横滑预览要求邻页在手指还没松开时就已经有内容，而 [timeline] 只存当前这一天。
+     * 只保留选中日前后 [CACHE_DAYS] 天：更早的页面滑回来时重查一次库即可，
+     * 不值得为了十几天前的数据常驻内存。
+     */
+    val dayCache = MutableStateFlow<Map<LocalDate, TimelineUi>>(emptyMap())
+
+    /** 正在异步加载的日期。滑动过程中同一页会被反复要求「确保有数据」，避免重复查库。 */
+    private val loadingDays: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
     val stats = MutableStateFlow(StatsUi.empty(7))
     val settings = MutableStateFlow(SettingsUi())
     val detail = MutableStateFlow<AppDetailUi?>(null)
@@ -302,10 +316,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             rows = rows
         )
 
-        // 连续快滑会同时存在多个查询，先发的可能后回；只接受当前选中日期的那次结果
         withContext(Dispatchers.Main) {
+            val lo = date.minusDays(CACHE_DAYS)
+            val hi = date.plusDays(CACHE_DAYS)
+            dayCache.update { cache ->
+                cache.filterKeys { !it.isBefore(lo) && !it.isAfter(hi) } + (date to ui)
+            }
+            // 连续快滑会同时存在多个查询，先发的可能后回；只有当前选中日期能改 [timeline]
             if (selectedDate.value == date) timeline.value = ui
         }
+    }
+
+    /**
+     * 保证这一天的数据在缓存里，供横滑预览的邻页直接渲染。
+     *
+     * 命中缓存必须立刻返回：邻页每次组合都会调用，逐帧查库会把首帧拖成空白。
+     * 未来日期不加载——pager 最后一页就是今天，正常滑不到，这里只是防御。
+     */
+    fun ensureDay(date: LocalDate) {
+        if (date.isAfter(LocalDate.now())) return
+        if (dayCache.value.containsKey(date)) return
+        if (!loadingDays.add(date)) return
+        viewModelScope.launch {
+            try {
+                loadTimeline(date)
+            } finally {
+                loadingDays.remove(date)
+            }
+        }
+    }
+
+    /** 预取前后一天，让手指滑到邻页时内容已经在了，而不是停下后才弹出来。 */
+    fun prefetchAround(date: LocalDate) {
+        ensureDay(date.minusDays(1))
+        ensureDay(date.plusDays(1))
     }
 
     /**
@@ -503,6 +547,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
          * 立刻抓一次通常拿不到它；等 1.5 秒再抓，这条会话才会出现在时间线里。
          */
         private const val INGEST_SETTLE_MS = 1_500L
+
+        /** 日缓存保留范围（前后各多少天）。滑出这个范围后重新查库，代价只有一次查询。 */
+        private const val CACHE_DAYS = 7L
 
         fun factory(app: Application) = viewModelFactory {
             initializer { AppViewModel(app) }

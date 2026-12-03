@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -37,12 +39,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentrace.data.EndReason
 import com.screentrace.ui.AppViewModel
 import com.screentrace.ui.TimelineRow
@@ -51,9 +55,16 @@ import com.screentrace.ui.components.AppIcon
 import com.screentrace.ui.components.DateHeader
 import com.screentrace.ui.components.HourStackBars
 import com.screentrace.ui.components.StatusDot
-import com.screentrace.ui.components.swipeDay
 import com.screentrace.util.Fmt
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+
+/** 可回看的最大天数。再往前翻既没有记录，也会让 pager 页码失去意义。 */
+private const val PAGE_COUNT = 3650
+
+/** 跨页超过这个数就不做滚动动画：从今天飞到三个月前，动画会糊成一片。 */
+private const val JUMP_PAGES = 3
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,33 +74,124 @@ fun TimelineScreen(
     onOpenDetail: (String) -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
-    var focusHour by remember { mutableIntStateOf(-1) }
+
+    // 页码 ↔ 日期：最后一页是今天，往前一页早一天。
+    // 于是「往右划看前一天」和「滑到今天为止滑不动」都成了 pager 的自然行为，
+    // 不再需要像以前那样在手势回调里判断 isAfter(now)。
+    val today = remember { LocalDate.now() }
+    val lastPage = PAGE_COUNT - 1
+    fun pageOf(date: LocalDate): Int =
+        (lastPage - ChronoUnit.DAYS.between(date, today).toInt()).coerceIn(0, lastPage)
+    fun dateOf(page: Int): LocalDate = today.minusDays((lastPage - page).toLong())
+
+    val cache by vm.dayCache.collectAsStateWithLifecycle()
+    val pagerState = rememberPagerState(
+        initialPage = pageOf(ui.date),
+        pageCount = { PAGE_COUNT }
+    )
+
+    // 停稳后把日期交回 ViewModel：统计页、详情页、refreshAll 都按它工作
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            vm.selectDate(dateOf(page))
+        }
+    }
+
+    // 外部改日期（日历、显示今天、读屏翻页）时把 pager 滚到对应页。
+    // settle 会把日期写回 ViewModel，同日期的回写在这里正好等于当前页，不会自己拽自己。
+    LaunchedEffect(ui.date) {
+        val target = pageOf(ui.date)
+        if (target == pagerState.currentPage) return@LaunchedEffect
+        if (abs(target - pagerState.currentPage) > JUMP_PAGES) {
+            pagerState.scrollToPage(target)
+        } else {
+            pagerState.animateScrollToPage(target)
+        }
+    }
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.fillMaxSize(),
+        key = { dateOf(it) }
+    ) { page ->
+        val date = dateOf(page)
+        // 邻页在手指还没松开时就会组合，顺带预取前后一天：
+        // 否则停下那一刻先露出「正在读取…」，再被内容顶掉，像闪了一下。
+        LaunchedEffect(date) {
+            vm.ensureDay(date)
+            vm.prefetchAround(date)
+        }
+        DayPage(
+            date = date,
+            ui = cache[date] ?: TimelineUi.empty(date, loading = true),
+            onPick = { showPicker = true },
+            onToday = { vm.selectDate(LocalDate.now()) },
+            onShift = { vm.shiftDate(it.toLong()) },
+            onOpenDetail = onOpenDetail
+        )
+    }
+
+    if (showPicker) {
+        // 用 pager 当前页而不是 ui.date：滑动停稳后 ui.date 还要等一次查询才更新，
+        // 滑完立刻点日历会打开前一天。
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = Fmt.utcMillisOf(dateOf(pagerState.currentPage))
+        )
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        val picked = Fmt.dateOfUtc(millis)
+                        if (!picked.isAfter(LocalDate.now())) vm.selectDate(picked)
+                    }
+                    showPicker = false
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPicker = false }) { Text("取消") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+}
+
+/**
+ * 一天的完整内容（日期条 + 概览卡 + 记录列表）。
+ *
+ * pager 里当前页和邻页同时存在，所以小时筛选和列表滚动位置必须留在页内：
+ * 共用一份会让邻页把你的筛选清掉，横滑回来时还停在被别人动过的状态上。
+ */
+@Composable
+private fun DayPage(
+    date: LocalDate,
+    ui: TimelineUi,
+    onPick: () -> Unit,
+    onToday: () -> Unit,
+    onShift: (Int) -> Unit,
+    onOpenDetail: (String) -> Unit
+) {
+    var focusHour by remember(date) { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
 
-    // 换日期后旧的高亮小时没有意义，清掉
-    LaunchedEffect(ui.date) { focusHour = -1 }
-
     // 切换筛选后列表内容整体换掉了，回到顶部；否则会停在旧的滚动位置上看着像空了
-    LaunchedEffect(focusHour, ui.date) { listState.scrollToItem(0) }
+    LaunchedEffect(focusHour) { listState.scrollToItem(0) }
 
     // 选中某小时后只保留与该小时相交的记录。
     // 熄屏 / 无采集段也要按区间判断而不是按起点：22:00 开始的整夜熄屏，
     // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
-    val hourStart = if (focusHour >= 0) Fmt.startOfDay(ui.date) + focusHour * 3_600_000L else 0L
+    val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
     val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
-    Column(
-        Modifier
-            .fillMaxSize()
-            .swipeDay { vm.shiftDate(it.toLong()) }
-    ) {
+    Column(Modifier.fillMaxSize()) {
         DateHeader(
-            date = ui.date,
-            onPick = { showPicker = true },
-            onToday = { vm.selectDate(LocalDate.now()) },
-            onShift = { vm.shiftDate(it.toLong()) }
+            date = date,
+            onPick = onPick,
+            onToday = onToday,
+            onShift = onShift
         )
         DayHero(
             ui = ui,
@@ -116,29 +218,6 @@ fun TimelineScreen(
                     }
                 }
             }
-        }
-    }
-
-    if (showPicker) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = Fmt.utcMillisOf(ui.date)
-        )
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { millis ->
-                        val picked = Fmt.dateOfUtc(millis)
-                        if (!picked.isAfter(LocalDate.now())) vm.selectDate(picked)
-                    }
-                    showPicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPicker = false }) { Text("取消") }
-            }
-        ) {
-            DatePicker(state = state)
         }
     }
 }
