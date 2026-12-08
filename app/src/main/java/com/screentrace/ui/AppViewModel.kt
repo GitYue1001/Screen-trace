@@ -8,11 +8,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.screentrace.collect.CollectWorker
 import com.screentrace.collect.CollectorService
 import com.screentrace.collect.Permissions
+import com.screentrace.collect.RestOverlay
 import com.screentrace.collect.UsageCollector
 import com.screentrace.data.EventRepository
 import com.screentrace.data.IngestResult
 import com.screentrace.data.Prefs
 import com.screentrace.data.ScreenSession
+import com.screentrace.domain.RestAccumulator
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
 import com.screentrace.util.Fmt
@@ -79,6 +81,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val statsRange = MutableStateFlow(prefs.statsDefaultRangeDays)
     val ingesting = MutableStateFlow(false)
 
+    /** 设置页「预览遮罩」用的临时窗口，离开界面/进程结束前撤掉 */
+    private var previewOverlay: RestOverlay? = null
+
     private val _message = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val message = _message.asSharedFlow()
 
@@ -134,7 +139,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             PermUi(
                 usageAccess = Permissions.hasUsageAccess(ctx),
                 notifications = Permissions.hasNotificationPermission(ctx),
-                batteryWhitelist = Permissions.isIgnoringBatteryOptimizations(ctx)
+                batteryWhitelist = Permissions.isIgnoringBatteryOptimizations(ctx),
+                overlay = Permissions.hasOverlayPermission(ctx)
             )
         }
     }
@@ -207,6 +213,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch(Dispatchers.IO) {
                 val cutoff = System.currentTimeMillis() - days * 86_400_000L
                 repo.pruneBefore(cutoff)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 连续用眼提醒
+
+    /** 打开时把累计起点挪到现在：不追溯开启之前的用眼，避免一开就弹。 */
+    fun setRestEnabled(enabled: Boolean) {
+        prefs.restEnabled = enabled
+        if (enabled) prefs.restResetAt = System.currentTimeMillis()
+        settings.value = settings.value.copy(restEnabled = enabled, continuousUseMs = 0L)
+        refreshAll()
+    }
+
+    fun setRestThreshold(minutes: Int) {
+        val v = minutes.coerceIn(MIN_REST_THRESHOLD_MIN, MAX_REST_THRESHOLD_MIN)
+        prefs.restThresholdMinutes = v
+        settings.value = settings.value.copy(restThresholdMinutes = v)
+    }
+
+    fun setRestRestSeconds(seconds: Int) {
+        val v = seconds.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS)
+        prefs.restRestSeconds = v
+        settings.value = settings.value.copy(restRestSeconds = v)
+    }
+
+    /**
+     * 预览遮罩：只演示样子，不计次数、不动累计锚点。
+     * 遮罩由应用进程直接挂到 WindowManager，不经过采集服务，所以设置页就能看到效果。
+     */
+    fun previewRestOverlay() {
+        if (!Permissions.hasOverlayPermission(ctx)) {
+            notify("请先开启悬浮窗权限")
+            return
+        }
+        previewOverlay?.hide()
+        previewOverlay = RestOverlay(ctx).also { overlay ->
+            overlay.show(prefs.restRestSeconds * 1_000L, prefs.restCountToday) {
+                previewOverlay = null
             }
         }
     }
@@ -293,6 +338,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun notify(msg: String) {
         viewModelScope.launch { _message.emit(msg) }
+    }
+
+    override fun onCleared() {
+        previewOverlay?.hide()
+        previewOverlay = null
+        super.onCleared()
     }
 
     // ------------------------------------------------------------------ 时间线
@@ -551,10 +602,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------ 设置
 
     private suspend fun loadSettings() = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val restEnabled = prefs.restEnabled
+        // 只在开启时才算：关闭时锚点不维护，算出来会是一个没有意义的历史累计
+        val useMs = if (restEnabled) {
+            val resetAt = prefs.restResetAt
+            RestAccumulator.accumulate(
+                sessions = if (resetAt in 1..now) {
+                    repo.screenSessions(resetAt - RestAccumulator.SESSION_LOOKBACK_MS, now + 1)
+                } else {
+                    emptyList()
+                },
+                now = now,
+                restMs = prefs.restRestSeconds * 1_000L,
+                resetAt = if (resetAt in 1..now) resetAt else now
+            )
+        } else {
+            0L
+        }
         val ui = SettingsUi(
             collecting = prefs.collectingEnabled,
             retentionDays = prefs.retentionDays,
             statsDefaultRangeDays = prefs.statsDefaultRangeDays,
+            restEnabled = restEnabled,
+            restThresholdMinutes = prefs.restThresholdMinutes,
+            restRestSeconds = prefs.restRestSeconds,
+            continuousUseMs = useMs,
+            restCountToday = prefs.restCountToday,
             eventCount = repo.eventCount(),
             sessionCount = repo.sessionCount(),
             lastIngestAt = prefs.lastIngestAt,
@@ -583,6 +657,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Hourly.bucket(out, start, end, lo, hi)
 
     companion object {
+        /** 连续用眼提醒的设置边界：超出范围的输入一律夹到边界，不让 0 分钟/0 秒进来 */
+        const val MIN_REST_THRESHOLD_MIN = 1
+        const val MAX_REST_THRESHOLD_MIN = 180
+        const val MIN_REST_SECONDS = 5
+        const val MAX_REST_SECONDS = 300
+
         /** 小于 1 分钟的间隙不单独成行，避免列表被碎片撑爆 */
         private const val GAP_MIN_MS = 60_000L
 

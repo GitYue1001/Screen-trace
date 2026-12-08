@@ -54,6 +54,24 @@ object Permissions {
             }
     }
 
+    /** 悬浮窗权限：跨应用全屏遮罩的唯一正规途径（`TYPE_APPLICATION_OVERLAY`） */
+    fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    fun openOverlaySettings(context: Context) {
+        val direct = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(direct) }
+            .recoverCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            .recoverCatching { openAppDetailsSettings(context) }
+    }
+
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(

@@ -24,6 +24,13 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!--
+      悬浮窗：连续用眼提醒的全屏遮罩。
+      遮罩要盖住别的应用，这是 Android 上唯一能做到的方式；未授权时功能不会静默运行，
+      设置页会标红并引导用户去系统设置开启。
+    -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!--
       注意：本应用不申请 android.permission.INTERNET。
       这意味着进程在系统层面没有联网能力，数据物理上无法外传。
     -->

@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -119,7 +117,7 @@ fun SettingsScreen(
                     )
                 }
 
-                Divider()
+                CardDivider()
 
                 ActionRow(
                     title = "立即补采",
@@ -129,7 +127,7 @@ fun SettingsScreen(
                 )
 
                 ui.lastError?.let { err ->
-                    Divider()
+                    CardDivider()
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.Top
@@ -161,7 +159,7 @@ fun SettingsScreen(
                     granted = perms.usageAccess,
                     onClick = { Permissions.openUsageAccessSettings(context) }
                 )
-                Divider()
+                CardDivider()
                 PermissionRow(
                     title = "通知",
                     desc = "用于显示采集服务的常驻通知",
@@ -174,7 +172,7 @@ fun SettingsScreen(
                         }
                     }
                 )
-                Divider()
+                CardDivider()
                 PermissionRow(
                     title = "忽略电池优化",
                     desc = "降低后台进程被系统冻结的概率",
@@ -207,7 +205,7 @@ fun SettingsScreen(
                     }
                 }
 
-                Divider()
+                CardDivider()
 
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(
@@ -250,14 +248,14 @@ fun SettingsScreen(
                     }
                 }
 
-                Divider()
+                CardDivider()
                 ActionRow(
                     title = "导出 CSV",
                     subtitle = "导出全部会话记录，可用表格软件打开",
                     actionLabel = "导出",
                     onClick = vm::exportCsv
                 )
-                Divider()
+                CardDivider()
                 ActionRow(
                     title = "清空全部记录",
                     subtitle = "不可恢复，会同时删除事件与会话",
@@ -373,118 +371,5 @@ fun SettingsScreen(
             }
         )
     }
-}
 
-@Composable
-private fun SettingCard(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-        )
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column { content() }
-        }
-    }
-}
-
-@Composable
-private fun Divider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 16.dp),
-        color = MaterialTheme.colorScheme.outlineVariant
-    )
-}
-
-@Composable
-private fun PermissionRow(
-    title: String,
-    desc: String,
-    granted: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = desc,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(
-                    if (granted) MaterialTheme.colorScheme.secondaryContainer
-                    else MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                )
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        ) {
-            Text(
-                text = if (granted) "已开启" else "未开启",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (granted) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.error
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActionRow(
-    title: String,
-    subtitle: String,
-    actionLabel: String,
-    danger: Boolean = false,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = actionLabel,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-        )
-    }
 }

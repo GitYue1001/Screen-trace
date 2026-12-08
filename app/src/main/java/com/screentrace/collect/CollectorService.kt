@@ -50,11 +50,13 @@ class CollectorService : Service() {
     private var loopJob: Job? = null
     private lateinit var prefs: Prefs
     private lateinit var collector: UsageCollector
+    private lateinit var restReminder: RestReminder
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
         collector = UsageCollector(this)
+        restReminder = RestReminder(this)
         createChannel()
     }
 
@@ -68,18 +70,26 @@ class CollectorService : Service() {
 
     private suspend fun pollingLoop() {
         while (scope.isActive) {
+            // 亮屏 20 秒（用户在切换应用，时间线需要实时性），
+            // 熄屏退避到 5 分钟——熄屏期间唯一会发生的系统事件就是「熄屏」本身，
+            // 而它已经被 ScreenStateReceiver 的广播即时处理了，高频轮询没有收益。
+            var nextDelay = if (isInteractive()) POLL_SCREEN_ON_MS else POLL_SCREEN_OFF_MS
             try {
                 if (prefs.collectingEnabled && Permissions.hasUsageAccess(this)) {
-                    withContext(Dispatchers.IO) { collector.ingest() }
+                    val untilThreshold = withContext(Dispatchers.IO) {
+                        collector.ingest()
+                        restReminder.evaluate(System.currentTimeMillis())
+                    }
+                    // 快到阈值时提前醒来：把「达到阈值就弹出」的误差从 20 秒压到 1 秒内
+                    if (untilThreshold < nextDelay) {
+                        nextDelay = untilThreshold.coerceAtLeast(POLL_MIN_MS)
+                    }
                 }
             } catch (_: Throwable) {
                 // 单次失败不影响循环，错误已记录到 Prefs，交由 UI 展示
             }
 
-            // 自适应频率：亮屏时 20 秒（此时用户在切换应用，需要实时性），
-            // 熄屏后退避到 5 分钟——熄屏期间唯一会发生的系统事件就是「熄屏」本身，
-            // 而它已经被 ScreenStateReceiver 的广播即时处理了，高频轮询没有收益。
-            delay(if (isInteractive()) POLL_SCREEN_ON_MS else POLL_SCREEN_OFF_MS)
+            delay(nextDelay)
         }
     }
 
@@ -137,6 +147,7 @@ class CollectorService : Service() {
     }
 
     override fun onDestroy() {
+        restReminder.release()
         scope.cancel()
         super.onDestroy()
     }
@@ -152,6 +163,9 @@ class CollectorService : Service() {
 
         /** 熄屏后的轮询间隔：主要是兜底，正常情况由广播和 WorkManager 覆盖 */
         private const val POLL_SCREEN_OFF_MS = 5 * 60_000L
+
+        /** 临近提醒阈值时的最小轮询间隔：再短就没有收益，只是空转 */
+        private const val POLL_MIN_MS = 1_000L
 
         fun start(context: Context) {
             val intent = Intent(context, CollectorService::class.java)

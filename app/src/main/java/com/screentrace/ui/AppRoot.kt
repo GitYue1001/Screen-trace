@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -45,6 +46,7 @@ import com.screentrace.collect.IngestBus
 import com.screentrace.collect.Permissions
 import com.screentrace.ui.screens.AppDetailScreen
 import com.screentrace.ui.screens.PermissionGate
+import com.screentrace.ui.screens.RestScreen
 import com.screentrace.ui.screens.SettingsScreen
 import com.screentrace.ui.screens.StatsScreen
 import com.screentrace.ui.screens.TimelineScreen
@@ -137,15 +139,21 @@ fun AppRoot() {
                     )
                     NavItem(
                         selected = tab == 1 && detail == null,
-                        label = "统计",
-                        icon = { Icon(Icons.Outlined.Assessment, contentDescription = null) },
-                        onClick = { tab = 1; vm.closeDetail(); vm.enterStats() }
+                        label = "护眼",
+                        icon = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
+                        onClick = { tab = 1; vm.closeDetail(); vm.refreshAll() }
                     )
                     NavItem(
                         selected = tab == 2 && detail == null,
+                        label = "统计",
+                        icon = { Icon(Icons.Outlined.Assessment, contentDescription = null) },
+                        onClick = { tab = 2; vm.closeDetail(); vm.enterStats() }
+                    )
+                    NavItem(
+                        selected = tab == 3 && detail == null,
                         label = "设置",
                         icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                        onClick = { tab = 2; vm.closeDetail() }
+                        onClick = { tab = 3; vm.closeDetail() }
                     )
                 }
             }
@@ -163,7 +171,8 @@ fun AppRoot() {
                         ui = timeline,
                         onOpenDetail = { vm.openDetail(it) }
                     )
-                    tab == 1 -> StatsScreen(
+                    tab == 1 -> RestScreen(vm = vm, perms = perms, ui = settings)
+                    tab == 2 -> StatsScreen(
                         vm = vm,
                         ui = stats,
                         onOpenDetail = { vm.openDetail(it, LocalDate.now()) }

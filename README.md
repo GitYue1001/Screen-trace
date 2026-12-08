@@ -2,9 +2,10 @@
 
 [![Build APK](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml/badge.svg)](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml)
 
-Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长。
+Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
+连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.1.0`（versionCode 1）
+- 版本：`1.2.0`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
@@ -136,10 +137,13 @@ app/src/main/java/com/screentrace/
 │  ├─ EventRepository.kt        全部读写逻辑，含增量会话重算
 │  └─ Prefs.kt                  设置与采集状态
 ├─ domain/
-│  └─ Synthesizer.kt            事件流 → 会话的还原算法（纯函数）
+│  ├─ Synthesizer.kt            事件流 → 会话的还原算法（纯函数）
+│  └─ RestAccumulator.kt        连续用眼累计（跨亮屏合并，纯函数）
 ├─ collect/
 │  ├─ UsageCollector.kt         从 UsageStatsManager 增量拉取（单一真相源）
 │  ├─ CollectorService.kt       前台服务，自适应轮询（亮屏 20s / 熄屏 5min）
+│  ├─ RestReminder.kt           阈值判断、每日休息次数
+│  ├─ RestOverlay.kt            全屏休息遮罩（WindowManager 悬浮窗）
 │  ├─ ScreenStateReceiver.kt    屏幕亮灭广播，仅触发采集不写事件
 │  ├─ CollectWorker.kt          WorkManager 30 分钟补偿
 │  ├─ BootReceiver.kt           开机恢复
@@ -150,7 +154,7 @@ app/src/main/java/com/screentrace/
 │  ├─ AppViewModel.kt           时间线/统计/详情的聚合计算
 │  ├─ theme/Theme.kt
 │  ├─ components/Components.kt  图标、24h 条、柱状图等
-│  └─ screens/                  权限页、时间线、统计、应用详情、设置
+│  └─ screens/                  权限页、时间线、护眼、统计、应用详情、设置（共享卡片见 SettingParts.kt）
 └─ util/
    ├─ AppInfo.kt                应用名/图标解析与缓存
    ├─ Fmt.kt                    时间与时长格式化
@@ -176,6 +180,11 @@ app/src/main/java/com/screentrace/
 
 **「熄屏」和「无采集记录」必须分开。** 两者在时间线上都表现为空白，但一个是真实行为、
 一个是数据质量问题。混在一起会得出错误结论，所以用不同颜色和文案严格区分。
+
+**连续用眼提醒不是「单段亮屏计时」。** 真实使用是「用 10 分钟 → 回条消息 → 再接着用」，
+所以要按「短息屏合并、长息屏扣减、满 20 分钟后短暂离开则重新计数」把会话折叠成一段有效连续用眼，
+再从 `t_screen` 推导而不是在服务里开计时器——服务被杀、重启、时钟跳变后都能重新算出来。
+遮罩用 `TYPE_APPLICATION_OVERLAY` 挂在 WindowManager 上，除「跳过这次」和倒计时走完之外无法关掉。
 
 **这个应用几乎不增加待机耗电。** 前台服务不持有 WakeLock，只是提高进程优先级；
 `delay()` 在设备休眠时不会触发，因此轮询循环不产生任何主动唤醒。所有工作都发生在屏幕已经亮着的时候，

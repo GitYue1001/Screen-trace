@@ -2,6 +2,7 @@ package com.screentrace.data
 
 import android.content.Context
 import androidx.core.content.edit
+import java.time.LocalDate
 
 /** 轻量设置与运行状态。全部落在本机 SharedPreferences，无云端。 */
 class Prefs(context: Context) {
@@ -25,6 +26,45 @@ class Prefs(context: Context) {
         }
         set(value) = sp.edit { putInt(KEY_STATS_RANGE, value) }
 
+    /** 连续用眼提醒总开关（默认关闭） */
+    var restEnabled: Boolean
+        get() = sp.getBoolean(KEY_REST_ENABLED, false)
+        set(value) = sp.edit { putBoolean(KEY_REST_ENABLED, value) }
+
+    /** 触发阈值（分钟），夹在 1–180 */
+    var restThresholdMinutes: Int
+        get() = sp.getInt(KEY_REST_THRESHOLD, 30).coerceIn(1, 180)
+        set(value) = sp.edit { putInt(KEY_REST_THRESHOLD, value.coerceIn(1, 180)) }
+
+    /** 休息时长（秒），夹在 5–300；同时作为「短息屏 / 长息屏」的分界 */
+    var restRestSeconds: Int
+        get() = sp.getInt(KEY_REST_SECONDS, 20).coerceIn(5, 300)
+        set(value) = sp.edit { putInt(KEY_REST_SECONDS, value.coerceIn(5, 300)) }
+
+    /** 连续用眼的累计起点：上次休息结束（或刚打开开关）的时刻 */
+    var restResetAt: Long
+        get() = sp.getLong(KEY_REST_RESET_AT, 0L)
+        set(value) = sp.edit { putLong(KEY_REST_RESET_AT, value) }
+
+    /** 今天已完成的休息次数。跳过不计入，跨天自动归零。 */
+    val restCountToday: Int
+        get() = if (sp.getLong(KEY_REST_DAY, 0L) == LocalDate.now().toEpochDay()) {
+            sp.getInt(KEY_REST_COUNT, 0)
+        } else {
+            0
+        }
+
+    /** 记一次完成的休息，返回记完后的今日次数。 */
+    fun bumpRestCount(): Int {
+        val today = LocalDate.now().toEpochDay()
+        val next = if (sp.getLong(KEY_REST_DAY, 0L) == today) sp.getInt(KEY_REST_COUNT, 0) + 1 else 1
+        sp.edit {
+            putLong(KEY_REST_DAY, today)
+            putInt(KEY_REST_COUNT, next)
+        }
+        return next
+    }
+
     /** 是否已完成首次引导 */
     var onboarded: Boolean
         get() = sp.getBoolean(KEY_ONBOARDED, false)
@@ -46,6 +86,12 @@ class Prefs(context: Context) {
         const val KEY_ENABLED = "collecting_enabled"
         const val KEY_RETENTION = "retention_days"
         const val KEY_STATS_RANGE = "stats_default_range_days"
+        const val KEY_REST_ENABLED = "rest_enabled"
+        const val KEY_REST_THRESHOLD = "rest_threshold_minutes"
+        const val KEY_REST_SECONDS = "rest_rest_seconds"
+        const val KEY_REST_RESET_AT = "rest_reset_at"
+        const val KEY_REST_DAY = "rest_count_day"
+        const val KEY_REST_COUNT = "rest_count"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_LAST_INGEST_AT = "last_ingest_at"
         const val KEY_LAST_INSERTED = "last_ingest_inserted"

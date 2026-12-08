@@ -102,6 +102,12 @@ object Fmt {
         }
     }
 
+    /** 「12:34」——倒计时/进度读数用，分不封顶（90 分钟显示 90:00） */
+    fun mmss(ms: Long): String {
+        val total = ms.coerceAtLeast(0L) / 1000
+        return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+    }
+
     /** 百分比文案 */
     fun percent(part: Long, total: Long): String {
         if (total <= 0L) return "0%"

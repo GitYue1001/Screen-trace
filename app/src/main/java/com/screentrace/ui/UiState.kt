@@ -6,7 +6,9 @@ import java.time.LocalDate
 data class PermUi(
     val usageAccess: Boolean,
     val notifications: Boolean,
-    val batteryWhitelist: Boolean
+    val batteryWhitelist: Boolean,
+    /** 悬浮窗权限：连续用眼提醒的全屏遮罩依赖它 */
+    val overlay: Boolean = false
 ) {
     /** 是否有能力采集。通知权限缺失只影响前台服务通知的可见性，不阻断采集。 */
     val canCollect: Boolean get() = usageAccess
@@ -132,6 +134,12 @@ data class SettingsUi(
     val collecting: Boolean = true,
     val retentionDays: Int = 90,
     val statsDefaultRangeDays: Int = 7,
+    val restEnabled: Boolean = false,
+    val restThresholdMinutes: Int = 30,
+    val restRestSeconds: Int = 20,
+    /** 本轮已连续用眼时长，开启提醒时才有意义 */
+    val continuousUseMs: Long = 0L,
+    val restCountToday: Int = 0,
     val eventCount: Int = 0,
     val sessionCount: Int = 0,
     val lastIngestAt: Long = 0L,

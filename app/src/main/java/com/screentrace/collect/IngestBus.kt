@@ -24,4 +24,12 @@ object IngestBus {
     fun notifyInserted() {
         _inserted.tryEmit(Unit)
     }
+
+    /**
+     * 护眼休息结束时发射：没有新事件入库，但界面上的「今天已完成」「本轮累计」
+     * 都变了，同样需要重查。复用同一条「数据变了」信号，订阅方无需区分。
+     */
+    fun notifyRest() {
+        _inserted.tryEmit(Unit)
+    }
 }
