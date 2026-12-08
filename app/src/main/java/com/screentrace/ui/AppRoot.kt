@@ -139,7 +139,7 @@ fun AppRoot() {
                         selected = tab == 1 && detail == null,
                         label = "统计",
                         icon = { Icon(Icons.Outlined.Assessment, contentDescription = null) },
-                        onClick = { tab = 1; vm.closeDetail() }
+                        onClick = { tab = 1; vm.closeDetail(); vm.enterStats() }
                     )
                     NavItem(
                         selected = tab == 2 && detail == null,

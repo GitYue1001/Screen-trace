@@ -76,7 +76,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 只让「最后一次请求」写回 UI，否则会出现点两下停在中间那天、或者旧数据覆盖新数据。
      */
     private val detailSeq = AtomicInteger(0)
-    val statsRange = MutableStateFlow(7)
+    val statsRange = MutableStateFlow(prefs.statsDefaultRangeDays)
     val ingesting = MutableStateFlow(false)
 
     private val _message = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -152,6 +152,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setStatsRange(days: Int) {
+        if (statsRange.value == days) return
+        statsRange.value = days
+        viewModelScope.launch { loadStats(days) }
+    }
+
+    /** 设置页改的是默认值；统计页内切换范围不回写这里。 */
+    fun setStatsDefaultRange(days: Int) {
+        prefs.statsDefaultRangeDays = days
+        settings.value = settings.value.copy(statsDefaultRangeDays = days)
+    }
+
+    /** 每次点底部「统计」都套用保存的默认范围，而不是沿用上次离开时的临时选择。 */
+    fun enterStats() {
+        val days = prefs.statsDefaultRangeDays
         if (statsRange.value == days) return
         statsRange.value = days
         viewModelScope.launch { loadStats(days) }
@@ -540,6 +554,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ui = SettingsUi(
             collecting = prefs.collectingEnabled,
             retentionDays = prefs.retentionDays,
+            statsDefaultRangeDays = prefs.statsDefaultRangeDays,
             eventCount = repo.eventCount(),
             sessionCount = repo.sessionCount(),
             lastIngestAt = prefs.lastIngestAt,

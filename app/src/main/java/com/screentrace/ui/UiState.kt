@@ -131,6 +131,7 @@ data class AppDetailUi(
 data class SettingsUi(
     val collecting: Boolean = true,
     val retentionDays: Int = 90,
+    val statsDefaultRangeDays: Int = 7,
     val eventCount: Int = 0,
     val sessionCount: Int = 0,
     val lastIngestAt: Long = 0L,
