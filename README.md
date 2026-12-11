@@ -5,7 +5,7 @@
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.2.1`（versionCode 1）
+- 版本：`1.2.2`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
@@ -68,13 +68,15 @@ release 变体默认复用 debug 签名（`signingConfig = signingConfigs.getByN
   GitHub 的 runner 在海外，官方源更快。
 - **显式安装 `platforms;android-37.1` 和 `build-tools;37.0.0`**。runner 镜像预装的 SDK 里没有
   API 37.1，而 Compose 1.13 要求它。
-- **缓存 `~/.android/debug.keystore`**。没配 release 密钥时 Gradle 会用它签名，而该文件默认
-  每次构建随机生成 —— 不缓存的话每次签名都不同，无法覆盖安装。
+- **发版用固定密钥签名**。tag 构建从仓库 Secrets 取密钥（见下节）；没配置时直接失败，
+  不会发出签名随机的包。非 tag 构建缺密钥时才回落到默认可丢弃的 debug keystore。
+  以前用 `actions/cache` 缓存 `~/.android/debug.keystore` 想“缓存住签名”，实际按 ref 划作用域，
+  每个 tag 都命中不了，等于每次发版换一把新密钥 —— 直接从 v1.2.0 升级到 v1.2.1 就会报签名不一致。
 
-### 配置正式签名（可选，但建议）
+### 配置正式签名（必配，缺了发不了版）
 
-不配也能出包，代价是签名依赖 CI 随机生成的 debug keystore。一旦缓存失效（比如 30 天无构建），
-签名就会变，手机必须卸载重装。生成一个固定密钥并配成 Secrets 可以彻底避免：
+不配的话 tag 构建会停下（签名随机的包装不上，发出去只会让人卸载重装）。
+一把固定密钥永久解决：
 
 ```bash
 keytool -genkeypair -v -keystore release.jks -storetype PKCS12 \
@@ -93,6 +95,11 @@ base64 -w0 release.jks    # Windows: certutil -encode release.jks out.txt
 
 **`release.jks` 不要提交到仓库**（已在 `.gitignore` 中排除）。密钥丢了就无法给自己的应用做覆盖升级，
 务必另行备份。
+
+本仓库已于 2026-12-11 配置完毕，证书 SHA-256
+`DD:E2:04:44:11:DE:2B:98:67:E9:6B:13:01:DA:14:8B:AE:24:C2:06:7E:5E:CF:B3:0E:BC:66:D0:FE:63:13:B9`。
+此后所有 APK 都由这把密钥签名，可直接覆盖安装；`v1.2.0` 及更早的包是随机 debug 签名，装 `v1.2.2` 起
+需要先卸载一次（且此前各版本之间也无法互相覆盖）。
 
 ---
 

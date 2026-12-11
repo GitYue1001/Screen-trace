@@ -72,14 +72,6 @@ jobs:
           echo "--- 已装平台 ---"
           ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" || true
 
-      # 没有配置 release 密钥时，Gradle 会用 ~/.android/debug.keystore。
-      # 该文件默认每次构建随机生成，缓存住才能保证多次构建签名一致、可覆盖安装。
-      - name: Cache debug keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-${{ github.repository }}
-
       - name: Resolve version
         id: ver
         run: |
@@ -92,6 +84,9 @@ jobs:
           echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "解析版本: ${VERSION} (versionCode=${GITHUB_RUN_NUMBER})"
 
+      # 用仓库 Secrets 里的固定密钥签名。没有它时 Gradle 会回落到
+      # ~/.android/debug.keystore——该文件每次构建随机生成，跨版本无法覆盖安装，
+      # 所以发版（tag）时必须配好密钥，缺了就直接失败，不发签名随机的包。
       - name: Decode release keystore
         env:
           KS_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -100,8 +95,11 @@ jobs:
             echo "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ST_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "已载入 release 密钥"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::发版必须用固定密钥签名，但仓库没配置 RELEASE_KEYSTORE_BASE64"
+            exit 1
           else
-            echo "::notice::未配置 RELEASE_KEYSTORE_BASE64，本次使用 debug 密钥签名"
+            echo "::notice::未配置 RELEASE_KEYSTORE_BASE64，本次使用 debug 密钥签名（不可用于发版）"
           fi
 
       # 单测放在构建之前：合成器断言失败就没必要再打 Release 包。
