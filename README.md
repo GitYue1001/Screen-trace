@@ -5,7 +5,7 @@
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.2.0`（versionCode 1）
+- 版本：`1.2.1`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传

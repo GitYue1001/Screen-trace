@@ -126,7 +126,21 @@ class RestOverlay(private val context: Context) {
 
     // ------------------------------------------------------------------ 视图
 
-    private class Content(val root: View, val ring: RestRingView)
+    private class Content(
+        val root: FrameLayout,
+        val ring: RestRingView,
+        val ringWrap: FrameLayout,
+        val content: LinearLayout,
+        val textCol: LinearLayout,
+        val skipWrap: FrameLayout,
+        val title: TextView,
+        val desc: TextView,
+        val count: TextView,
+        val skip: TextView
+    ) {
+        /** 当前按横屏还是竖屏排布，用来判断旋转后是否真的需要重排 */
+        var landscape = false
+    }
 
     private fun buildContent(dark: Boolean, countToday: Int, onSkip: () -> Unit): Content {
         val bg = if (dark) 0xFF0F1115.toInt() else 0xFFFAFAF8.toInt()
@@ -148,46 +162,42 @@ class RestOverlay(private val context: Context) {
             numberColor = fg
             unitColor = sub
         }
+        // 环是固定正方形，横屏时要在一列宽度里居中，所以套一层 FrameLayout 托着
+        val ringWrap = FrameLayout(context).apply {
+            addView(ring, FrameLayout.LayoutParams(dp(216), dp(216)).apply { gravity = Gravity.CENTER })
+        }
 
-        val column = LinearLayout(context).apply {
+        val title = label("请眺望远方", 21f, fg, bold = true)
+        val desc = label("让眼睛放松一下\n看向 6 米以外的地方", 14f, sub).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(6).toFloat(), 1f)
+        }
+        val count = label(
+            if (countToday > 0) "●  今天已完成 $countToday 次休息" else "●  今天还没有休息过",
+            12f,
+            sub
+        )
+
+        val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        column.addView(ring, LinearLayout.LayoutParams(dp(216), dp(216)))
+        textCol.addView(title, wrapContent())
+        textCol.addView(desc, wrapContent())
+        textCol.addView(count, wrapContent())
 
-        column.addView(
-            label("请眺望远方", 21f, fg, bold = true).apply {
-                setPadding(0, dp(30), 0, 0)
-            },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        column.addView(
-            label("让眼睛放松一下\n看向 6 米以外的地方", 14f, sub).apply {
-                gravity = Gravity.CENTER
-                setLineSpacing(dp(6).toFloat(), 1f)
-                setPadding(0, dp(10), 0, 0)
-            },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        column.addView(
-            label(
-                if (countToday > 0) "●  今天已完成 $countToday 次休息" else "●  今天还没有休息过",
-                12f,
-                sub
-            ).apply { setPadding(0, dp(24), 0, 0) },
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
+        // 环、文字组、跳过按钮的排列方向与列宽随屏幕方向切换，见 applyLayout()
+        val skipWrap = FrameLayout(context)
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        // 三块的顺序固定：倒数 / 文案 / 跳过
+        content.addView(ringWrap, LinearLayout.LayoutParams(dp(216), dp(216)))
+        content.addView(textCol, wrapContent())
+        content.addView(skipWrap, wrapContent())
 
-        root.addView(column, FrameLayout.LayoutParams(
+        root.addView(content, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.CENTER })
@@ -201,15 +211,101 @@ class RestOverlay(private val context: Context) {
             setPadding(dp(34), dp(12), dp(34), dp(12))
             setOnClickListener { onSkip() }
         }
-        root.addView(skip, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+        // 挂载点由 applyLayout() 按方向决定：横屏在右侧那一列，竖屏在屏幕底部
+
+        val holder = Content(root, ring, ringWrap, content, textCol, skipWrap, title, desc, count, skip)
+        // 首次排布用屏幕尺寸判断；窗口真正布局后再按实际宽高校正
+        val dm = context.resources.displayMetrics
+        holder.landscape = dm.widthPixels > dm.heightPixels
+        applyLayout(holder, holder.landscape)
+
+        // 旋转只会改变窗口宽高，不会重建视图；宽高比变了才重排
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width <= 0 || v.height <= 0) return@addOnLayoutChangeListener
+            val landscape = v.width > v.height
+            if (landscape != holder.landscape) {
+                holder.landscape = landscape
+                applyLayout(holder, landscape)
+            }
+        }
+
+        return holder
+    }
+
+    private fun wrapContent() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    )
+
+    /**
+     * 竖屏：环在上、文字在下，环径固定 216dp，跳过按钮吊在屏幕底部。
+     * 横屏：从左到右三列均分屏宽——倒数 / 文案 / 跳过；环径取可用高度的一半
+     * （120–200dp 之间），文字组间距同步收紧，否则横屏高度装不下。
+     */
+    private fun applyLayout(c: Content, landscape: Boolean) {
+        val dm = context.resources.displayMetrics
+        val availHeight = if (c.root.height > 0) {
+            min(c.root.width, c.root.height)
+        } else {
+            min(dm.widthPixels, dm.heightPixels)
+        }
+        val ringSize = if (landscape) {
+            (availHeight * 0.5f).toInt().coerceIn(dp(120), dp(200))
+        } else {
+            dp(216)
+        }
+        c.ring.layoutParams = FrameLayout.LayoutParams(ringSize, ringSize).apply {
+            gravity = Gravity.CENTER
+        }
+
+        c.content.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        c.content.gravity = if (landscape) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        c.content.layoutParams = FrameLayout.LayoutParams(
+            if (landscape) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(54)
-        })
+            gravity = Gravity.CENTER
+            if (landscape) {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+            }
+        }
 
-        return Content(root, ring)
+        // 横屏三列各占 1/3；竖屏恢复「环一块、文字一块」的自适应宽度
+        c.ringWrap.layoutParams = if (landscape) {
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        } else {
+            LinearLayout.LayoutParams(ringSize, ringSize)
+        }
+        c.textCol.layoutParams = if (landscape) {
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        } else {
+            wrapContent()
+        }
+        c.skipWrap.layoutParams = if (landscape) {
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        } else {
+            wrapContent()
+        }
+
+        c.title.setPadding(0, if (landscape) 0 else dp(30), 0, 0)
+        c.desc.setPadding(0, if (landscape) dp(6) else dp(10), 0, 0)
+        c.count.setPadding(0, if (landscape) dp(12) else dp(24), 0, 0)
+
+        // 跳过的挂载点随方向迁移：横屏挂进右侧那一列，竖屏挂回根部底部居中
+        (c.skip.parent as? ViewGroup)?.removeView(c.skip)
+        val skipParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        if (landscape) {
+            skipParams.gravity = Gravity.CENTER
+            c.skipWrap.addView(c.skip, skipParams)
+        } else {
+            skipParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            skipParams.bottomMargin = dp(54)
+            c.root.addView(c.skip, skipParams)
+        }
     }
 
     private fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false) =
@@ -268,6 +364,12 @@ private class RestRingView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val size = min(width, height).toFloat()
+        if (size <= 0f) return
+        // 字号跟着环径走：竖屏 216dp 时约等于原来的 58sp / 13sp，
+        // 横屏环缩小后数字不会溢出环内
+        numberPaint.textSize = size * 0.268f
+        unitPaint.textSize = size * 0.060f
+
         val inset = strokePx + 2f * density
         val rect = RectF(inset, inset, size - inset, size - inset)
 
@@ -282,8 +384,8 @@ private class RestRingView(context: Context) : View(context) {
         unitPaint.color = unitColor
         val cx = width / 2f
         val cy = height / 2f
-        val numberBaseline = cy + numberPaint.textSize * 0.36f - 12f * density
+        val numberBaseline = cy + numberPaint.textSize * 0.36f - size * 0.055f
         canvas.drawText(secondsLeft.toString(), cx, numberBaseline, numberPaint)
-        canvas.drawText("秒", cx, numberBaseline + 26f * density, unitPaint)
+        canvas.drawText("秒", cx, numberBaseline + size * 0.12f, unitPaint)
     }
 }
