@@ -250,7 +250,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         previewOverlay?.hide()
         previewOverlay = RestOverlay(ctx).also { overlay ->
-            overlay.show(prefs.restRestSeconds * 1_000L, prefs.restCountToday) {
+            overlay.show(
+                prefs.restRestSeconds * 1_000L,
+                prefs.restCountToday,
+                prefs.restSkipToday
+            ) {
                 previewOverlay = null
             }
         }
@@ -629,6 +633,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             restRestSeconds = prefs.restRestSeconds,
             continuousUseMs = useMs,
             restCountToday = prefs.restCountToday,
+            restSkipToday = prefs.restSkipToday,
             eventCount = repo.eventCount(),
             sessionCount = repo.sessionCount(),
             lastIngestAt = prefs.lastIngestAt,

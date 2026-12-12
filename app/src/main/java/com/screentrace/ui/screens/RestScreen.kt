@@ -176,7 +176,7 @@ fun RestScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             text = "次完整休息",
                             style = MaterialTheme.typography.titleMedium,
@@ -185,6 +185,25 @@ fun RestScreen(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = "倒计时走完才计一次，跳过不计入",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .padding(horizontal = 14.dp)
+                            .width(1.dp)
+                            .height(34.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "${ui.restSkipToday}",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "次跳过",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

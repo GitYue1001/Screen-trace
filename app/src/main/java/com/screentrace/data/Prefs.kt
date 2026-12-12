@@ -48,19 +48,34 @@ class Prefs(context: Context) {
 
     /** 今天已完成的休息次数。跳过不计入，跨天自动归零。 */
     val restCountToday: Int
-        get() = if (sp.getLong(KEY_REST_DAY, 0L) == LocalDate.now().toEpochDay()) {
-            sp.getInt(KEY_REST_COUNT, 0)
-        } else {
-            0
-        }
+        get() = todayInt(KEY_REST_COUNT)
+
+    /** 今天已跳过的次数。与完成次数共用同一天标记，跨天一起归零。 */
+    val restSkipToday: Int
+        get() = todayInt(KEY_REST_SKIP)
 
     /** 记一次完成的休息，返回记完后的今日次数。 */
-    fun bumpRestCount(): Int {
+    fun bumpRestCount(): Int = bumpToday(KEY_REST_COUNT, KEY_REST_SKIP)
+
+    /** 记一次跳过，返回记完后的今日跳过次数。 */
+    fun bumpRestSkip(): Int = bumpToday(KEY_REST_SKIP, KEY_REST_COUNT)
+
+    private fun todayInt(key: String): Int =
+        if (sp.getLong(KEY_REST_DAY, 0L) == LocalDate.now().toEpochDay()) sp.getInt(key, 0) else 0
+
+    /**
+     * 当天计数 +1。完成与跳过共用 [KEY_REST_DAY] 作为「今天」的标记，
+     * 所以跨天时两个计数必须一起归零——只归一的话，第二天先点跳过会把
+     * 前一天的完成数当成今天的带过来。
+     */
+    private fun bumpToday(incKey: String, resetKey: String): Int {
         val today = LocalDate.now().toEpochDay()
-        val next = if (sp.getLong(KEY_REST_DAY, 0L) == today) sp.getInt(KEY_REST_COUNT, 0) + 1 else 1
+        val sameDay = sp.getLong(KEY_REST_DAY, 0L) == today
+        val next = (if (sameDay) sp.getInt(incKey, 0) else 0) + 1
         sp.edit {
             putLong(KEY_REST_DAY, today)
-            putInt(KEY_REST_COUNT, next)
+            putInt(resetKey, if (sameDay) sp.getInt(resetKey, 0) else 0)
+            putInt(incKey, next)
         }
         return next
     }
@@ -92,6 +107,7 @@ class Prefs(context: Context) {
         const val KEY_REST_RESET_AT = "rest_reset_at"
         const val KEY_REST_DAY = "rest_count_day"
         const val KEY_REST_COUNT = "rest_count"
+        const val KEY_REST_SKIP = "rest_skip"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_LAST_INGEST_AT = "last_ingest_at"
         const val KEY_LAST_INSERTED = "last_ingest_inserted"

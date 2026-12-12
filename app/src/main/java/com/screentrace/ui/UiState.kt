@@ -140,6 +140,8 @@ data class SettingsUi(
     /** 本轮已连续用眼时长，开启提醒时才有意义 */
     val continuousUseMs: Long = 0L,
     val restCountToday: Int = 0,
+    /** 今天已跳过的次数，与完成次数共用同一个自然日 */
+    val restSkipToday: Int = 0,
     val eventCount: Int = 0,
     val sessionCount: Int = 0,
     val lastIngestAt: Long = 0L,

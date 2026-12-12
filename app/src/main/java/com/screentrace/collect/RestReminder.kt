@@ -55,7 +55,7 @@ class RestReminder(context: Context) {
         )
 
         if (used >= thresholdMs) {
-            overlay.show(restMs, prefs.restCountToday) { completed ->
+            overlay.show(restMs, prefs.restCountToday, prefs.restSkipToday) { completed ->
                 finish(System.currentTimeMillis(), completed)
             }
             return NO_HINT
@@ -70,7 +70,7 @@ class RestReminder(context: Context) {
         overlay.hide()
         // 触发后归零：下一轮从这次休息结束起重新累计
         prefs.restResetAt = now
-        if (completed) prefs.bumpRestCount()
+        if (completed) prefs.bumpRestCount() else prefs.bumpRestSkip()
         // 计数与累计起点都变了，让前台重查一次（护眼页的进度与次数要跟着刷新）
         IngestBus.notifyRest()
     }

@@ -51,16 +51,24 @@ class RestOverlay(private val context: Context) {
 
     /**
      * @param countToday 今日已完成的休息次数，仅用于文案
+     * @param countSkipped 今日已跳过的次数，仅用于文案
      * @param onDone 遮罩消失后回调，`true` = 倒计时走完（算一次休息），`false` = 被跳过
      */
-    fun show(durationMs: Long, countToday: Int, onDone: (Boolean) -> Unit) {
+    fun show(
+        durationMs: Long,
+        countToday: Int,
+        countSkipped: Int,
+        onDone: (Boolean) -> Unit
+    ) {
         val total = durationMs.coerceAtLeast(1_000L)
         handler.post {
             if (window != null) return@post
             val wm = context.getSystemService(WindowManager::class.java) ?: return@post
             val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
-            val content = buildContent(dark, countToday) { dismiss(completed = false) }
+            val content = buildContent(dark, countToday, countSkipped) {
+                dismiss(completed = false)
+            }
 
             val params = WindowManager.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -142,7 +150,12 @@ class RestOverlay(private val context: Context) {
         var landscape = false
     }
 
-    private fun buildContent(dark: Boolean, countToday: Int, onSkip: () -> Unit): Content {
+    private fun buildContent(
+        dark: Boolean,
+        countToday: Int,
+        countSkipped: Int,
+        onSkip: () -> Unit
+    ): Content {
         val bg = if (dark) 0xFF0F1115.toInt() else 0xFFFAFAF8.toInt()
         val fg = if (dark) 0xFFE9EBF0.toInt() else 0xFF15181E.toInt()
         val sub = if (dark) 0xFF9AA2B0.toInt() else 0xFF5C6472.toInt()
@@ -172,11 +185,7 @@ class RestOverlay(private val context: Context) {
             gravity = Gravity.CENTER
             setLineSpacing(dp(6).toFloat(), 1f)
         }
-        val count = label(
-            if (countToday > 0) "●  今天已完成 $countToday 次休息" else "●  今天还没有休息过",
-            12f,
-            sub
-        )
+        val count = label(todaySummary(countToday, countSkipped), 12f, sub)
 
         val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -306,6 +315,17 @@ class RestOverlay(private val context: Context) {
             skipParams.bottomMargin = dp(54)
             c.root.addView(c.skip, skipParams)
         }
+    }
+
+    /**
+     * 遮罩上那行小字：完成几次、跳过几次。两者都是 0 时不提数字，
+     * 只有跳过没有完成时也别写成「已完成 0 次休息」。
+     */
+    private fun todaySummary(done: Int, skipped: Int): String = when {
+        done <= 0 && skipped <= 0 -> "●  今天还没有休息过"
+        done <= 0 -> "●  今天已跳过 $skipped 次休息"
+        skipped <= 0 -> "●  今天已完成 $done 次休息"
+        else -> "●  今天已完成 $done 次休息 · 已跳过 $skipped 次"
     }
 
     private fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false) =
