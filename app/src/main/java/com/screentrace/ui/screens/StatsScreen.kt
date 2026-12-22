@@ -4,14 +4,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentrace.ui.AppViewModel
@@ -81,9 +85,13 @@ fun StatsScreen(
     )
     val scope = rememberCoroutineScope()
 
-    // 标题和范围切换固定，只有下面的内容随页面滑动：
-    // 选中态跟随 pager 停住的那一页，而不是外面另存一份范围。
-    val isRange = pagerState.settledPage == STATS_RANGE_PAGE
+    // 上方标签的高亮进度：今天页（3649）为 0，近 7 天页（3650）为 1，
+    // 手指拖动 / 点击切换动画过程中实时变化，高亮块跟着 pager 一起滑
+    val rangeProgress = {
+        ((pagerState.currentPage + pagerState.currentPageOffsetFraction) -
+            (STATS_DAY_COUNT - 1)).coerceIn(0f, 1f)
+    }
+
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp)) {
             Text(
@@ -94,7 +102,7 @@ fun StatsScreen(
         }
 
         RangeSelector(
-            current = if (isRange) 7 else 1,
+            progress = rangeProgress,
             onSelect = { days ->
                 val target = if (days == 7) STATS_RANGE_PAGE else STATS_DAY_COUNT - 1
                 scope.launch {
@@ -115,35 +123,73 @@ fun StatsScreen(
     }
 }
 
+/**
+ * 「单日 / 近 7 天」切换条。
+ *
+ * 高亮不直接切选中态，而是按 [progress]（0 = 单日，1 = 近 7 天）在两个槽位间平移，
+ * 文字颜色同步渐变：手指拖到一半松开或点击动画滚动时，高亮块跟着下方页面一起滑，
+ * 不会出现内容已经换页、标签还停在旧位置或等停稳才跳过去的延迟感。
+ */
 @Composable
-private fun RangeSelector(current: Int, onSelect: (Int) -> Unit) {
+private fun RangeSelector(progress: () -> Float, onSelect: (Int) -> Unit) {
     val options = listOf(1 to "单日", 7 to "近 7 天")
-    Row(
+    val fraction = progress()
+    val shape = RoundedCornerShape(10.dp)
+    val idleBg = MaterialTheme.colorScheme.surface
+    val activeBg = MaterialTheme.colorScheme.primary
+    val idleText = MaterialTheme.colorScheme.onSurfaceVariant
+    val activeText = MaterialTheme.colorScheme.onPrimary
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 20.dp)
+            .height(40.dp)
     ) {
-        options.forEach { (days, label) ->
-            val selected = days == current
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surface
-                    )
-                    .clickable { onSelect(days) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+        val gap = 8.dp
+        val slotWidth = (maxWidth - gap) / 2
+
+        // 两个槽位的底色
+        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            options.forEach { (days, _) ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(shape)
+                        .background(idleBg)
+                        .clickable { onSelect(days) }
                 )
+            }
+        }
+
+        // 高亮块：随 pager 进度在两个槽位之间平移
+        Box(
+            modifier = Modifier
+                .offset(x = (slotWidth + gap) * fraction)
+                .width(slotWidth)
+                .fillMaxHeight()
+                .clip(shape)
+                .background(activeBg)
+        )
+
+        // 文字层：颜色随高亮块靠近 / 离开而渐变
+        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            options.forEachIndexed { index, (days, label) ->
+                val weight = if (index == 0) 1f - fraction else fraction
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelect(days) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = lerp(idleText, activeText, weight)
+                    )
+                }
             }
         }
     }
