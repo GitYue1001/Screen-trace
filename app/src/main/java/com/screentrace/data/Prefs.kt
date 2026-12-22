@@ -19,10 +19,10 @@ class Prefs(context: Context) {
         get() = sp.getInt(KEY_RETENTION, 90)
         set(value) = sp.edit { putInt(KEY_RETENTION, value) }
 
-    /** 点底部「统计」时打开的范围：1 / 7 / 30 天 */
+    /** 点底部「统计」时打开的范围：1（单日，可左右滑动换日期）/ 7 天。旧的 30 天记录回落到 7 天。 */
     var statsDefaultRangeDays: Int
         get() = sp.getInt(KEY_STATS_RANGE, 7).let {
-            if (it == 1 || it == 7 || it == 30) it else 7
+            if (it == 1 || it == 7) it else 7
         }
         set(value) = sp.edit { putInt(KEY_STATS_RANGE, value) }
 

@@ -37,17 +37,29 @@ val useReleaseSigning = releaseKeystorePath != null &&
     releaseKeyAlias != null &&
     releaseKeyPass != null
 
+/**
+ * 可选测试后缀：`-PstAppIdSuffix=.test`（或任意以点开头的串）。
+ *
+ * 只改 applicationId（数据目录、权限授予、FileProvider authority 都跟着走），
+ * namespace 与源码包名不变；不传时与正式包完全一致。
+ * 用途：打一个和正式版并存的测试包，装上去不覆盖、不碰正式版的数据。
+ */
+val appIdSuffix: String = (project.findProperty("stAppIdSuffix") as String?)?.trim().orEmpty()
+
 android {
     namespace = "com.screentrace"
     compileSdk = 37
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "com.screentrace"
+        applicationId = "com.screentrace$appIdSuffix"
         minSdk = 26
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        // 测试包换个名字，桌面上能和正式版区分开
+        manifestPlaceholders["appLabel"] =
+            if (appIdSuffix.isEmpty()) "@string/app_name" else "屏迹测试"
     }
 
     signingConfigs {

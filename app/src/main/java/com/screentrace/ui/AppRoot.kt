@@ -50,7 +50,6 @@ import com.screentrace.ui.screens.RestScreen
 import com.screentrace.ui.screens.SettingsScreen
 import com.screentrace.ui.screens.StatsScreen
 import com.screentrace.ui.screens.TimelineScreen
-import java.time.LocalDate
 
 @Composable
 fun AppRoot() {
@@ -60,7 +59,6 @@ fun AppRoot() {
 
     val perms by vm.perms.collectAsStateWithLifecycle()
     val timeline by vm.timeline.collectAsStateWithLifecycle()
-    val stats by vm.stats.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val detail by vm.detail.collectAsStateWithLifecycle()
 
@@ -174,8 +172,7 @@ fun AppRoot() {
                     tab == 1 -> RestScreen(vm = vm, perms = perms, ui = settings)
                     tab == 2 -> StatsScreen(
                         vm = vm,
-                        ui = stats,
-                        onOpenDetail = { vm.openDetail(it, LocalDate.now()) }
+                        onOpenDetail = { pkg, date -> vm.openDetail(pkg, date) }
                     )
                     else -> SettingsScreen(vm = vm, perms = perms, ui = settings)
                 }

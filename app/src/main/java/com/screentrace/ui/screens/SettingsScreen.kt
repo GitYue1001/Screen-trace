@@ -284,7 +284,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1 to "今天", 7 to "近 7 天", 30 to "近 30 天").forEach { (days, label) ->
+                        listOf(1 to "单日", 7 to "近 7 天").forEach { (days, label) ->
                             val selected = ui.statsDefaultRangeDays == days
                             Box(
                                 modifier = Modifier

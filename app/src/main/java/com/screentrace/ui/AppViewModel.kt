@@ -56,7 +56,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 正在异步加载的日期。滑动过程中同一页会被反复要求「确保有数据」，避免重复查库。 */
     private val loadingDays: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
-    val stats = MutableStateFlow(StatsUi.empty(7))
+    /**
+     * 「近 7 天」聚合结果。null 表示还没算过，界面显示「正在读取…」。
+     *
+     * 单独一份而不是和单日共用 [stats]：单日页不看它，它也不会被滑回单日时顺手重查的结果覆盖，
+     * 否则在看 7 天页时会被改回单日数据、卡在「正在读取」。
+     */
+    val statsRange7 = MutableStateFlow<StatsUi?>(null)
+    private val loadingRange7 = java.util.concurrent.atomic.AtomicBoolean(false)
     val settings = MutableStateFlow(SettingsUi())
     val detail = MutableStateFlow<AppDetailUi?>(null)
 
@@ -79,6 +86,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val detailSeq = AtomicInteger(0)
     val statsRange = MutableStateFlow(prefs.statsDefaultRangeDays)
+
+    /**
+     * 按日期缓存的「单日」统计，供统计页左右滑动时相邻页直接渲染。
+     * 只保留当前写入日前后 [CACHE_DAYS] 天，滑回来时重查一次库即可。
+     */
+    val statsDayCache = MutableStateFlow<Map<LocalDate, StatsUi>>(emptyMap())
+    private val loadingStatDays: MutableSet<LocalDate> = ConcurrentHashMap.newKeySet()
+
     val ingesting = MutableStateFlow(false)
 
     /** 设置页「预览遮罩」用的临时窗口，离开界面/进程结束前撤掉 */
@@ -127,7 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             refreshPermissions()
             loadTimeline(selectedDate.value)
-            loadStats(statsRange.value)
+            refreshStatsToday()
             loadSettings()
             // 详情页打开时同步刷新，沿用详情自身的日期（可能不是时间线当前日期）
             detail.value?.let { loadDetail(it.pkg, it.date) }
@@ -157,24 +172,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectDate(next)
     }
 
-    fun setStatsRange(days: Int) {
-        if (statsRange.value == days) return
-        statsRange.value = days
-        viewModelScope.launch { loadStats(days) }
-    }
-
     /** 设置页改的是默认值；统计页内切换范围不回写这里。 */
     fun setStatsDefaultRange(days: Int) {
         prefs.statsDefaultRangeDays = days
         settings.value = settings.value.copy(statsDefaultRangeDays = days)
     }
 
-    /** 每次点底部「统计」都套用保存的默认范围，而不是沿用上次离开时的临时选择。 */
+    /**
+     * 每次点底部「统计」都套用保存的默认范围（决定 pager 初始停在哪一页），
+     * 同时立刻开始预取近 7 天聚合：单日默认页停在今天，它紧邻近 7 天页，
+     * 这样手指左滑过去时数据已经在缓存里，不会先看到「正在读取」。
+     */
     fun enterStats() {
-        val days = prefs.statsDefaultRangeDays
-        if (statsRange.value == days) return
-        statsRange.value = days
-        viewModelScope.launch { loadStats(days) }
+        statsRange.value = prefs.statsDefaultRangeDays
+        ensureRangeStats7()
     }
 
     // ------------------------------------------------------------------ 采集动作
@@ -267,6 +278,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 必须在 refreshAll 之前清，让它把当前这天重新查一遍。
             dayCache.value = emptyMap()
             detailCache.value = emptyMap()
+            statsDayCache.value = emptyMap()
+            statsRange7.value = null
             _message.emit("已清空全部记录")
             refreshAll()
         }
@@ -286,9 +299,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 打开应用详情。
      *
-     * date 必须显式给定：从时间线进入时沿用当前选中日期（用户正在看那一天的上下文），
-     * 从统计页进入时必须传今天——统计页按「近 7 / 30 天」聚合，不存在某一天的上下文，
-     * 若沿用时间线停留的旧日期，会出现「点的是 30 天排行，进去却是三周前那天」的错位。
+     * date 必须显式给定：从时间线进入时沿用当前选中日期（用户正在看那一天的上下文）；
+     * 从统计页进入时，「单日」用那一页显示的日期，「近 7 天」用今天——聚合视图不存在
+     * 某一天的上下文，若沿用旧日期会出现「点的是 7 天排行，进去却是三周前那天」的错位。
      */
     fun openDetail(pkg: String, date: LocalDate = selectedDate.value) {
         // 命中缓存先摆上，再后台刷新一次：隔壁那天刚看过，不该为了看一眼再等一次查询
@@ -497,7 +510,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ 统计
 
-    private suspend fun loadStats(days: Int) = withContext(Dispatchers.IO) {
+    /**
+     * 刷新统计页数据：今天那页重算一次（单日页和近 7 天都含今天）；
+     * 近 7 天已经在缓存里时顺带后台更新，保留旧值直到新结果回来。
+     */
+    private suspend fun refreshStatsToday() {
+        val today = LocalDate.now()
+        val ui = withContext(Dispatchers.IO) { computeDayStats(today) }
+        putStatsDay(today, ui)
+        if (statsRange7.value != null) ensureRangeStats7(force = true)
+    }
+
+    /**
+     * 近 7 天聚合结果。第一次调用才查库，算完前界面是「正在读取…」；
+     * 之后命中缓存立即返回。[force] 用于刷新今天新增的用量，期间不清空旧值。
+     */
+    fun ensureRangeStats7(force: Boolean = false) {
+        if (!force && statsRange7.value != null) return
+        if (!loadingRange7.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val ui = withContext(Dispatchers.IO) { computeRangeStats(7) }
+                statsRange7.value = ui
+            } finally {
+                loadingRange7.set(false)
+            }
+        }
+    }
+
+    /** 近 N 天（当前只有 7 天）的聚合统计。与 [computeDayStats] 一样在 IO 上下文里调用。 */
+    private suspend fun computeRangeStats(days: Int): StatsUi {
         val today = LocalDate.now()
         val from = Fmt.startOfDay(today.minusDays((days - 1).toLong()))
         val to = minOf(Fmt.endOfDay(today), System.currentTimeMillis())
@@ -512,6 +554,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             DailyPoint(d, repo.screenOnMs(Fmt.startOfDay(d), Fmt.endOfDay(d)))
         }
 
+        val hourlyAvg = hourlyBuckets(from, to).map { it / days }
+
+        return StatsUi(
+            rangeDays = days,
+            from = from,
+            to = to,
+            screenOnMs = screenOnMs,
+            unlockCount = unlockCount,
+            totalAppMs = totalApp,
+            topApps = topApps,
+            dailyScreen = daily,
+            hourlyAvg = hourlyAvg
+        )
+    }
+
+    /** 某一天（自然日）的单日统计。与 [computeRangeStats] 一样在 IO 上下文里调用。 */
+    private suspend fun computeDayStats(date: LocalDate): StatsUi {
+        val from = Fmt.startOfDay(date)
+        val to = minOf(Fmt.endOfDay(date), System.currentTimeMillis())
+        val screenOnMs = repo.screenOnMs(from, to)
+        val unlockCount = repo.screenOnCount(from, to)
+        val topApps = repo.appTotals(from, to)
+        return StatsUi(
+            rangeDays = 1,
+            from = from,
+            to = to,
+            screenOnMs = screenOnMs,
+            unlockCount = unlockCount,
+            totalAppMs = topApps.sumOf { it.durationMs },
+            topApps = topApps,
+            dailyScreen = listOf(DailyPoint(date, screenOnMs)),
+            hourlyAvg = hourlyBuckets(from, to).toList()
+        )
+    }
+
+    /** 把 [from, to) 内的亮屏会话按自然小时切片累加。 */
+    private suspend fun hourlyBuckets(from: Long, to: Long): LongArray {
         val hourly = LongArray(24)
         for (s in repo.screenSessions(from, to)) {
             var t = maxOf(s.start, from)
@@ -528,20 +607,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 t = segEnd
             }
         }
-        val hourlyAvg = hourly.map { it / days }
+        return hourly
+    }
 
-        val ui = StatsUi(
-            rangeDays = days,
-            from = from,
-            to = to,
-            screenOnMs = screenOnMs,
-            unlockCount = unlockCount,
-            totalAppMs = totalApp,
-            topApps = topApps,
-            dailyScreen = daily,
-            hourlyAvg = hourlyAvg
-        )
-        withContext(Dispatchers.Main) { stats.value = ui }
+    private fun putStatsDay(date: LocalDate, ui: StatsUi) {
+        val lo = date.minusDays(CACHE_DAYS)
+        val hi = date.plusDays(CACHE_DAYS)
+        statsDayCache.update { cache ->
+            cache.filterKeys { !it.isBefore(lo) && !it.isAfter(hi) } + (date to ui)
+        }
+    }
+
+    /** 保证这一天的单日统计在缓存里，供统计页横滑的邻页直接渲染。命中缓存立刻返回。 */
+    fun ensureStatsDay(date: LocalDate) {
+        if (date.isAfter(LocalDate.now())) return
+        if (statsDayCache.value.containsKey(date)) return
+        if (!loadingStatDays.add(date)) return
+        viewModelScope.launch {
+            try {
+                val ui = withContext(Dispatchers.IO) { computeDayStats(date) }
+                putStatsDay(date, ui)
+            } finally {
+                loadingStatDays.remove(date)
+            }
+        }
+    }
+
+    /** 预取单日统计的前后一天，让手指滑到邻页时内容已经在了。 */
+    fun prefetchStatsAround(date: LocalDate) {
+        ensureStatsDay(date.minusDays(1))
+        ensureStatsDay(date.plusDays(1))
     }
 
     // ------------------------------------------------------------------ 应用详情
