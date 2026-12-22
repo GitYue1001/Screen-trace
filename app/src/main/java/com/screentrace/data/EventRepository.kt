@@ -3,6 +3,7 @@ package com.screentrace.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import com.screentrace.domain.SynthResult
 import com.screentrace.domain.Synthesizer
 import java.util.concurrent.TimeUnit
@@ -287,6 +288,13 @@ class EventRepository(context: Context) {
 
     // ---------------------------------------------------------------- 维护
 
+    /**
+     * 清理超过保留期的数据。
+     *
+     * DELETE 只把释放出来的页放回 SQLite 的空闲列表，数据库文件本身不会变小，
+     * 所以长期使用后「应用信息」里的数据占用只涨不降。这里在空闲页积到一定规模后
+     * 补一次 VACUUM，把文件真正缩回去；平时不整库重写，避免反复 IO。
+     */
     fun pruneBefore(cutoffTs: Long): Int = DbLock.withLock {
         val db = helper.writableDatabase
         var removed = 0
@@ -295,7 +303,26 @@ class EventRepository(context: Context) {
             delete("t_session", "end_ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_screen", "end_ts < ?", arrayOf(cutoffTs.toString()))
         }
+        if (removed > 0) compactIfWorthwhile(db)
         removed
+    }
+
+    /**
+     * 空闲页达到阈值（≥512 页约 2MB，且占全库四分之一以上）才做一次 VACUUM。
+     * 数据库通常只有几 MB，重写一次是几十毫秒级，不会和采集抢太久。
+     */
+    private fun compactIfWorthwhile(db: SQLiteDatabase) {
+        runCatching {
+            val pageCount = db.rawQuery("PRAGMA page_count", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            val freeCount = db.rawQuery("PRAGMA freelist_count", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            if (freeCount >= COMPACT_MIN_FREE_PAGES && freeCount * 4 >= pageCount) {
+                db.execSQL("VACUUM")
+            }
+        }
     }
 
     fun clearAll() = DbLock.withLock {
@@ -333,5 +360,8 @@ class EventRepository(context: Context) {
 
         /** 为重建窗口起点补充初始状态而额外向前读取的时长。 */
         private val SEED_LOOKBACK = TimeUnit.HOURS.toMillis(12)
+
+        /** 空闲页至少这么多（约 2MB）才考虑 VACUUM 回收磁盘。 */
+        private const val COMPACT_MIN_FREE_PAGES = 512L
     }
 }

@@ -48,6 +48,7 @@ class CollectorService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loopJob: Job? = null
+    private var lastPruneAt = 0L
     private lateinit var prefs: Prefs
     private lateinit var collector: UsageCollector
     private lateinit var restReminder: RestReminder
@@ -76,9 +77,17 @@ class CollectorService : Service() {
             var nextDelay = if (isInteractive()) POLL_SCREEN_ON_MS else POLL_SCREEN_OFF_MS
             try {
                 if (prefs.collectingEnabled && Permissions.hasUsageAccess(this)) {
+                    val now = System.currentTimeMillis()
                     val untilThreshold = withContext(Dispatchers.IO) {
                         collector.ingest()
-                        restReminder.evaluate(System.currentTimeMillis())
+                        val threshold = restReminder.evaluate(now)
+                        // 保留期清理每小时兜底一次：周期 Worker 在部分 ROM 上会被冻结/延后，
+                        // 前台服务活着时顺手清掉过期记录，避免数据库只涨不降
+                        if (now - lastPruneAt >= PRUNE_INTERVAL_MS) {
+                            lastPruneAt = now
+                            CollectWorker.pruneIfNeeded(this@CollectorService, prefs)
+                        }
+                        threshold
                     }
                     // 快到阈值时提前醒来：把「达到阈值就弹出」的误差从 20 秒压到 1 秒内
                     if (untilThreshold < nextDelay) {
@@ -166,6 +175,9 @@ class CollectorService : Service() {
 
         /** 临近提醒阈值时的最小轮询间隔：再短就没有收益，只是空转 */
         private const val POLL_MIN_MS = 1_000L
+
+        /** 前台服务兜底清理过期数据的间隔 */
+        private const val PRUNE_INTERVAL_MS = 60 * 60_000L
 
         fun start(context: Context) {
             val intent = Intent(context, CollectorService::class.java)

@@ -54,16 +54,22 @@ class CollectWorker(
         }
     }
 
-    private fun pruneIfNeeded(ctx: Context, prefs: Prefs) {
-        val days = prefs.retentionDays
-        if (days <= 0) return
-        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
-        EventRepository(ctx).pruneBefore(cutoff)
-    }
-
     companion object {
         private const val PERIODIC_NAME = "screentrace-periodic-collect"
         private const val ONCE_NAME = "screentrace-once-collect"
+
+        /**
+         * 按「数据保留」设置清理过期记录。
+         *
+         * Worker 与前台服务都会调用：部分 ROM 会把周期任务冻结或大幅延后，
+         * 只靠 Worker 的话保留期可能迟迟不生效，库文件就一路涨下去。
+         */
+        fun pruneIfNeeded(ctx: Context, prefs: Prefs) {
+            val days = prefs.retentionDays
+            if (days <= 0) return
+            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong())
+            EventRepository(ctx).pruneBefore(cutoff)
+        }
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<CollectWorker>(30, TimeUnit.MINUTES)

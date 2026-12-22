@@ -20,6 +20,10 @@ object CsvExport {
 
     fun export(context: Context, repo: EventRepository): File? = runCatching {
         val dir = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
+        // 每次导出都包含全部会话，旧文件没有保留价值；不清理的话导出目录会随次数无限增长
+        dir.listFiles { f ->
+            f.isFile && f.name.startsWith("screentrace_") && f.name.endsWith(".csv")
+        }?.forEach { runCatching { it.delete() } }
         val stamp = Fmt.isoTime(System.currentTimeMillis()).replace(Regex("[^0-9]"), "")
         val file = File(dir, "screentrace_$stamp.csv")
         val labels = repo.appLabels()
