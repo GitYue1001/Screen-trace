@@ -5,7 +5,7 @@
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.2.3`（versionCode 1）
+- 版本：`1.2.4`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
@@ -57,7 +57,7 @@ release 变体默认复用 debug 签名（`signingConfig = signingConfigs.getByN
 | 触发 | 产物 |
 | --- | --- |
 | push 到 `main` / PR / 手动运行 | Actions 页面「Artifacts」里的 ZIP（保留 30 天） |
-| push tag `v1.2.3` | 同上 + 自动创建 GitHub Release 并附上 APK |
+| push tag `v1.2.4` | 同上 + 自动创建 GitHub Release 并附上 APK |
 
 `versionCode` 取 CI 运行序号，保证每次产出的包都能覆盖安装；`versionName` 平时为 `1.0.0`，
 打 tag 时取 tag 去掉 `v` 的部分。

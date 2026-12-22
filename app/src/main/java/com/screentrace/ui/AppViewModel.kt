@@ -32,7 +32,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -80,11 +79,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
 
     /**
-     * 详情页请求序号。
-     * 连点日期左右箭头会并发发起多次查询，而 IO 线程完成顺序不保证与发起顺序一致；
-     * 只让「最后一次请求」写回 UI，否则会出现点两下停在中间那天、或者旧数据覆盖新数据。
+     * 详情页当前「应当展示」的应用 + 日期。
+     *
+     * 只有用户主动打开或切换日期时才更新它；邻页预取（[ensureDetail]）不参与。
+     * 以前这里用全局请求序号判断写回权，但预取也会递增序号，结果预取昨天的查询
+     * 把今天的结果作废甚至反过来覆盖 [detail]，点开详情却显示了另一天的数据。
      */
-    private val detailSeq = AtomicInteger(0)
+    @Volatile
+    private var detailTarget: Pair<String, LocalDate>? = null
     val statsRange = MutableStateFlow(prefs.statsDefaultRangeDays)
 
     /**
@@ -304,6 +306,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 某一天的上下文，若沿用旧日期会出现「点的是 7 天排行，进去却是三周前那天」的错位。
      */
     fun openDetail(pkg: String, date: LocalDate = selectedDate.value) {
+        detailTarget = pkg to date
         // 命中缓存先摆上，再后台刷新一次：隔壁那天刚看过，不该为了看一眼再等一次查询
         detailCache.value[pkg to date]?.let { detail.value = it }
         viewModelScope.launch { loadDetail(pkg, date) }
@@ -313,12 +316,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 详情页内直接选日期（日期选择器、左右箭头、横滑停稳）。
      *
      * 命中缓存立即换页：箭头翻一天不该先闪一个「正在读取」。
-     * 未命中才查库，查询结果由 [loadDetail] 里的请求序号保证不会被旧结果覆盖。
+     * 未命中才查库；查询结果由 [detailTarget] 保证只写回用户当前要看的这一天。
      */
     fun selectDetailDate(date: LocalDate) {
         val cur = detail.value ?: return
         if (date.isAfter(LocalDate.now())) return
         if (date == cur.date) return
+        detailTarget = cur.pkg to date
         detailCache.value[cur.pkg to date]?.let {
             detail.value = it
             return
@@ -349,7 +353,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeDetail() {
         // 让在途请求作废：否则点了应用又立刻返回时，查询结果晚到会把详情页「弹回来」
-        detailSeq.incrementAndGet()
+        detailTarget = null
         detail.value = null
     }
 
@@ -642,7 +646,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------ 应用详情
 
     private suspend fun loadDetail(pkg: String, date: LocalDate) = withContext(Dispatchers.IO) {
-        val seq = detailSeq.incrementAndGet()
         val dayStart = Fmt.startOfDay(date)
         val dayEnd = Fmt.endOfDay(date)
         val labels = repo.appLabels()
@@ -684,17 +687,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             weekTrend = weekTrend,
             weekTotalMs = weekTrend.sumOf { it.value }
         )
-        // 已有更新的一次请求发出，本次结果作废，避免快速翻页时旧数据覆盖新数据
         withContext(Dispatchers.Main) {
-            // 缓存不受请求序号约束：这些数据本身有效，邻页预取正是靠它拿到内容。
-            // 只有「当前页」的写回权留给最后一次请求。
+            // 缓存不受目标约束：这些数据本身有效，邻页预取正是靠它拿到内容。
+            // 只有「用户当前要看的 应用+日期」才允许写回 detail；邻页预取永远不覆盖。
             val lo = date.minusDays(CACHE_DAYS)
             val hi = date.plusDays(CACHE_DAYS)
             detailCache.update { c ->
                 c.filterKeys { it.first == pkg && !it.second.isBefore(lo) && !it.second.isAfter(hi) } +
                     ((pkg to date) to ui)
             }
-            if (seq == detailSeq.get()) detail.value = ui
+            if (detailTarget == (pkg to date)) detail.value = ui
         }
     }
 
