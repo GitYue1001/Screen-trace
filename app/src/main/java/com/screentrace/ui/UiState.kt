@@ -41,7 +41,14 @@ data class AppSessionUi(
 sealed interface TimelineRow {
     val start: Long
 
-    data class App(val ui: AppSessionUi) : TimelineRow {
+    data class App(
+        val ui: AppSessionUi,
+        val unlockLevel: Int? = null,
+        val lockLevel: Int? = null,
+        val currentLevel: Int? = null,
+        /** 仅用于把本段净变化传给精简模式的折叠行 */
+        val sessionDelta: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = ui.start
     }
 
@@ -63,18 +70,24 @@ sealed interface TimelineRow {
         override val start: Long get() = from
     }
 
-    /** 一段亮屏期间的电量变化；from 为本次亮屏的开始时间 */
-    data class Battery(
+    /** 普通模式或精简模式没有折叠行时，放在该段结束位置（时间线上靠上）的纯文字 */
+    data class SessionDelta(
         val from: Long,
         val to: Long,
         val delta: BatteryDelta,
-        val ongoing: Boolean = false
+        /** 精简模式已有「查看详情 / 收起详情」承载净变化，此时隐藏独立兜底行 */
+        val foldable: Boolean = false
     ) : TimelineRow {
-        override val start: Long get() = from
+        /** 按亮屏段结束时刻排序，普通模式下显示在该段最上方 */
+        override val start: Long get() = to
     }
 
     /** 精简模式下夹在某次亮屏首尾应用之间的展开入口；anchor 为该次亮屏第一个应用的开始时间 */
-    data class MoreApps(val anchor: Long, val hiddenCount: Int) : TimelineRow {
+    data class MoreApps(
+        val anchor: Long,
+        val hiddenCount: Int,
+        val delta: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = anchor
     }
 }

@@ -16,7 +16,9 @@ object TimelineCompact {
         while (index < rows.size) {
             val row = rows[index]
             if (row !is TimelineRow.App) {
-                out += row
+                if (row !is TimelineRow.SessionDelta || !row.foldable) {
+                    out += row
+                }
                 index++
                 continue
             }
@@ -26,7 +28,11 @@ object TimelineCompact {
             val anchor = apps.last().ui.start
             out += apps.first()
             if (apps.size > 2) {
-                out += TimelineRow.MoreApps(anchor, apps.size - 2)
+                out += TimelineRow.MoreApps(
+                    anchor = anchor,
+                    hiddenCount = apps.size - 2,
+                    delta = apps.first().sessionDelta
+                )
                 if (anchor in expanded) {
                     out.addAll(apps.subList(1, apps.size - 1))
                 }

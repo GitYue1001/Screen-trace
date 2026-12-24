@@ -70,8 +70,38 @@ class TimelineCompactTest {
 
     @Test
     fun `只有两个应用时不显示展开按钮 电量行原样保留`() {
-        val battery = TimelineRow.Battery(100L, 300L, BatteryDelta(80, 75))
-        val rows = listOf(app(2, 200L), app(1, 100L), battery, off)
+        val deltaRow = TimelineRow.SessionDelta(100L, 300L, BatteryDelta(80, 75))
+        val rows = listOf(app(2, 200L), app(1, 100L), deltaRow, off)
         assertEquals(rows, TimelineCompact.fold(rows, emptySet()))
+    }
+
+    @Test
+    fun `净变化随折叠行保留在首尾应用之间且不重复`() {
+        val delta = BatteryDelta(80, 75)
+        val latest = app(3, 300L).copy(sessionDelta = delta)
+        val fallback = TimelineRow.SessionDelta(100L, 300L, delta, foldable = true)
+        val rows = listOf(latest, app(2, 200L), app(1, 100L), fallback, off)
+        val collapsed = TimelineCompact.fold(rows, emptySet())
+        assertEquals(
+            listOf(latest, TimelineRow.MoreApps(100L, 1, delta), app(1, 100L), off),
+            collapsed
+        )
+        val expanded = TimelineCompact.fold(rows, setOf(100L))
+        assertEquals(
+            listOf(
+                latest,
+                TimelineRow.MoreApps(100L, 1, delta),
+                app(2, 200L),
+                app(1, 100L),
+                off
+            ),
+            expanded
+        )
+    }
+
+    @Test
+    fun `净变化行按亮屏段结束时刻定位到段首`() {
+        val row = TimelineRow.SessionDelta(100L, 300L, BatteryDelta(80, 75))
+        assertEquals(300L, row.start)
     }
 }

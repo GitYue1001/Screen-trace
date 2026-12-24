@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +45,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -190,10 +193,11 @@ private fun DayPage(
     // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
-    val rows = if (focusHour < 0) {
+    val showBattery = focusHour < 0
+    val rows = if (showBattery) {
         ui.rows
     } else {
-        ui.rows.filter { it !is TimelineRow.Battery && overlapsHour(it, hourStart, hourEnd) }
+        ui.rows.filter { it !is TimelineRow.SessionDelta && overlapsHour(it, hourStart, hourEnd) }
     }
     val displayRows = if (compact) TimelineCompact.fold(rows, expandedAnchors) else rows
 
@@ -224,19 +228,24 @@ private fun DayPage(
             } else {
                 items(displayRows, key = { keyOf(it) }) { row ->
                     when (row) {
-                        is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
+                        is TimelineRow.App -> AppRow(
+                            row,
+                            showBattery = showBattery,
+                            onClick = { onOpenDetail(row.ui.pkg) }
+                        )
                         is TimelineRow.Off -> GapRow(
                             row.from, row.to, "熄屏", unknown = false,
-                            battery = if (focusHour < 0) row.battery else null
+                            battery = if (showBattery) row.battery else null
                         )
                         is TimelineRow.Unknown -> GapRow(
                             row.from, row.to, "无采集记录", unknown = true,
-                            battery = if (focusHour < 0) row.battery else null
+                            battery = if (showBattery) row.battery else null
                         )
-                        is TimelineRow.Battery -> BatteryRow(row)
+                        is TimelineRow.SessionDelta -> SessionDeltaRow(row)
                         is TimelineRow.MoreApps -> MoreAppsRow(
                             row = row,
                             expanded = row.anchor in expandedAnchors,
+                            showBattery = showBattery,
                             onClick = {
                                 expandedAnchors = if (row.anchor in expandedAnchors) {
                                     expandedAnchors - row.anchor
@@ -256,7 +265,7 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
-    is TimelineRow.Battery -> "b-${row.from}-${row.to}"
+    is TimelineRow.SessionDelta -> "sd-${row.from}-${row.to}"
     is TimelineRow.MoreApps -> "m-${row.anchor}"
 }
 
@@ -265,7 +274,7 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
-    is TimelineRow.Battery -> false
+    is TimelineRow.SessionDelta -> false
     is TimelineRow.MoreApps -> false
 }
 
@@ -331,7 +340,8 @@ private fun DayHero(
 private fun twoDigit(hour: Int): String = (hour % 24).toString().padStart(2, '0')
 
 @Composable
-private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun AppRow(row: TimelineRow.App, showBattery: Boolean, onClick: () -> Unit) {
     val s = row.ui
     val dim = s.noise
     Row(
@@ -357,7 +367,11 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
         Spacer(Modifier.width(11.dp))
 
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
                     text = s.label,
                     style = MaterialTheme.typography.titleMedium,
@@ -367,12 +381,33 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
                         MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (s.ongoing && !s.stale) {
-                    Spacer(Modifier.width(6.dp))
                     OngoingChip()
+                }
+                if (showBattery) {
+                    row.unlockLevel?.let { level ->
+                        BatteryTag(
+                            text = "解锁电量 $level%",
+                            background = MaterialTheme.colorScheme.primaryContainer,
+                            foreground = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    row.currentLevel?.let { level ->
+                        BatteryTag(
+                            text = "当前电量 $level%",
+                            background = MaterialTheme.colorScheme.secondaryContainer,
+                            foreground = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    row.lockLevel?.let { level ->
+                        BatteryTag(
+                            text = "息屏时电量 $level%",
+                            background = MaterialTheme.colorScheme.surfaceVariant,
+                            foreground = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(2.dp))
@@ -410,6 +445,24 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
 }
 
 @Composable
+private fun BatteryTag(
+    text: String,
+    background: Color,
+    foreground: Color
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = foreground,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(background)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
+}
+
+@Composable
 private fun OngoingChip() {
     Box(
         modifier = Modifier
@@ -426,75 +479,85 @@ private fun OngoingChip() {
 }
 
 @Composable
-private fun MoreAppsRow(row: TimelineRow.MoreApps, expanded: Boolean, onClick: () -> Unit) {
-    Box(
+private fun MoreAppsRow(
+    row: TimelineRow.MoreApps,
+    expanded: Boolean,
+    showBattery: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 64.dp, end = 14.dp, top = 2.dp, bottom = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (expanded) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center
+            .padding(start = 16.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = if (expanded) {
-                "收起详情"
-            } else {
-                "查看详情 · 本次亮屏还有 ${row.hiddenCount} 段应用"
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = if (expanded) {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        )
+        SessionDeltaCell(if (showBattery) row.delta else null)
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (expanded) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (expanded) {
+                    "收起详情"
+                } else {
+                    "查看详情 · 本次亮屏还有 ${row.hiddenCount} 段应用"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (expanded) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun BatteryRow(row: TimelineRow.Battery) {
-    val delta = row.delta
-    val changeColor = when {
-        delta.change < 0 -> MaterialTheme.colorScheme.tertiary
-        delta.change > 0 -> MaterialTheme.colorScheme.secondary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+private fun SessionDeltaRow(row: TimelineRow.SessionDelta) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 64.dp, end = 14.dp, top = 2.dp, bottom = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(start = 16.dp, end = 14.dp, top = 3.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "本次亮屏",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = "解锁 ${delta.startLevel}% → ${if (row.ongoing) "现在" else "锁屏"} ${delta.endLevel}%",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = batteryChangeText(delta),
-            style = MaterialTheme.typography.labelMedium,
-            color = changeColor,
-            maxLines = 1
-        )
+        SessionDeltaCell(row.delta)
+        Spacer(Modifier.width(4.dp))
     }
+}
+
+@Composable
+private fun SessionDeltaCell(delta: BatteryDelta?) {
+    Box(
+        modifier = Modifier.width(44.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (delta != null) {
+            Text(
+                text = batteryChangeText(delta),
+                style = MaterialTheme.typography.labelSmall,
+                color = batteryChangeColor(delta),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun batteryChangeColor(delta: BatteryDelta): Color = when {
+    delta.change < 0 -> MaterialTheme.colorScheme.tertiary
+    delta.change > 0 -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 @Composable

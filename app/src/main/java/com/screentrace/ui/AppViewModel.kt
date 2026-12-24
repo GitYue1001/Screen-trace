@@ -445,23 +445,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             null
         }
 
-        val batteryRows = screens.mapNotNull { s ->
-            val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
-            val startSample = BatteryPeriods.match(samples, s.start, BatteryKind.SCREEN_ON)
-                ?: return@mapNotNull null
+        val appRowsWithBattery = appRows.associateBy { it.ui.id }.toMutableMap()
+        val sessionDeltaRows = ArrayList<TimelineRow.SessionDelta>()
+        for (s in screens) {
+            val span = clip(s.start, s.end, dayStart, dayEnd) ?: continue
+            val startLevel = BatteryPeriods.match(samples, s.start, BatteryKind.SCREEN_ON)?.level
             val live = s.ongoing && nowMs - s.end <= ONGOING_STALE_MS
-            val endLevel = if (live) {
-                currentLevel
+            val liveLevel = if (live) currentLevel else null
+            val lockLevel = if (s.ongoing) {
+                null
             } else {
                 BatteryPeriods.match(samples, s.end, BatteryKind.SCREEN_OFF)?.level
             }
-            val delta = BatteryPeriods.delta(startSample.level, endLevel) ?: return@mapNotNull null
-            TimelineRow.Battery(
-                from = span.first,
-                to = if (live) nowMs else span.second,
-                delta = delta,
-                ongoing = live
-            )
+            val delta = BatteryPeriods.delta(startLevel, if (s.ongoing) liveLevel else lockLevel)
+            val inSession = appRows.filter { it.ui.start < s.end && it.ui.end > s.start }
+            if (inSession.isNotEmpty()) {
+                val earliest = inSession.minByOrNull { it.ui.start }!!
+                val latest = inSession.maxByOrNull { it.ui.start }!!
+                fun update(target: TimelineRow.App, transform: (TimelineRow.App) -> TimelineRow.App) {
+                    appRowsWithBattery[target.ui.id] =
+                        transform(appRowsWithBattery.getValue(target.ui.id))
+                }
+                if (startLevel != null) {
+                    update(earliest) { it.copy(unlockLevel = startLevel) }
+                }
+                if (liveLevel != null) {
+                    update(latest) { it.copy(currentLevel = liveLevel) }
+                }
+                if (lockLevel != null) {
+                    update(latest) { it.copy(lockLevel = lockLevel) }
+                }
+                if (delta != null) {
+                    val foldable = inSession.size > 2
+                    if (foldable) {
+                        update(latest) { it.copy(sessionDelta = delta) }
+                    }
+                    sessionDeltaRows += TimelineRow.SessionDelta(
+                        from = span.first,
+                        to = span.second,
+                        delta = delta,
+                        foldable = foldable
+                    )
+                }
+            } else if (delta != null) {
+                sessionDeltaRows += TimelineRow.SessionDelta(
+                    from = span.first,
+                    to = span.second,
+                    delta = delta
+                )
+            }
         }
 
         val lockPeriods = lockPairs.mapNotNull { (a, b) ->
@@ -478,9 +510,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             screens, dayStart, dayEnd, minEvent, maxEvent, lockPeriods
         )
 
-        val rows = (appRows + gapRows + batteryRows).sortedWith(
+        val rows = (appRowsWithBattery.values + gapRows + sessionDeltaRows).sortedWith(
             compareByDescending<TimelineRow> { it.start }
-                .thenBy { if (it is TimelineRow.Battery) 1 else 0 }
+                .thenBy {
+                    when (it) {
+                        is TimelineRow.SessionDelta -> 1
+                        is TimelineRow.App -> 2
+                        else -> 0
+                    }
+                }
         )
 
         val hourOn = LongArray(24)
