@@ -1,6 +1,7 @@
 package com.screentrace.domain
 
 import com.screentrace.data.EndReason
+import com.screentrace.data.BatteryDelta
 import com.screentrace.ui.AppSessionUi
 import com.screentrace.ui.TimelineRow
 import org.junit.Assert.assertEquals
@@ -32,9 +33,15 @@ class TimelineCompactTest {
     }
 
     @Test
-    fun `展开后按原顺序还原中间应用`() {
+    fun `展开后按钮仍在首尾之间并还原中间应用`() {
         val rows = listOf(app(4, 400L), app(3, 300L), app(2, 200L), app(1, 100L), off)
-        assertEquals(rows, TimelineCompact.fold(rows, setOf(100L)))
+        assertEquals(
+            listOf(
+                app(4, 400L), TimelineRow.MoreApps(100L, 2),
+                app(3, 300L), app(2, 200L), app(1, 100L), off
+            ),
+            TimelineCompact.fold(rows, setOf(100L))
+        )
     }
 
     @Test
@@ -53,11 +60,18 @@ class TimelineCompactTest {
         val folded = TimelineCompact.fold(rows, setOf(300L))
         assertEquals(
             listOf(
-                app(5, 500L), app(4, 400L), app(3, 300L),
+                app(5, 500L), TimelineRow.MoreApps(300L, 1), app(4, 400L), app(3, 300L),
                 off,
-                app(2, 200L), TimelineRow.MoreApps(100L, 0), app(1, 100L)
+                app(2, 200L), app(1, 100L)
             ),
             folded
         )
+    }
+
+    @Test
+    fun `只有两个应用时不显示展开按钮 电量行原样保留`() {
+        val battery = TimelineRow.Battery(100L, 300L, BatteryDelta(80, 75))
+        val rows = listOf(app(2, 200L), app(1, 100L), battery, off)
+        assertEquals(rows, TimelineCompact.fold(rows, emptySet()))
     }
 }

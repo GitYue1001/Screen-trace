@@ -7,13 +7,17 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.screentrace.collect.CollectWorker
 import com.screentrace.collect.CollectorService
+import com.screentrace.collect.BatteryLevel
 import com.screentrace.collect.Permissions
 import com.screentrace.collect.RestOverlay
 import com.screentrace.collect.UsageCollector
+import com.screentrace.data.BatteryDelta
+import com.screentrace.data.BatteryKind
 import com.screentrace.data.EventRepository
 import com.screentrace.data.IngestResult
 import com.screentrace.data.Prefs
 import com.screentrace.data.ScreenSession
+import com.screentrace.domain.BatteryPeriods
 import com.screentrace.domain.RestAccumulator
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
@@ -410,9 +414,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        val gapRows = buildGapRows(screens, dayStart, dayEnd, minEvent, maxEvent)
+        val prevScreen = repo.screenEndingBefore(dayStart)
+        val nextScreen = repo.screenStartingAfter(dayEnd)
+        val screenChain = buildList {
+            prevScreen?.let { add(it) }
+            addAll(screens)
+            nextScreen?.let { add(it) }
+        }.distinctBy { it.start }.sortedBy { it.start }
+        val lockPairs = screenChain.zipWithNext().filter { (a, b) ->
+            !a.ongoing && b.start > a.end && a.end < dayEnd && b.start > dayStart
+        }
 
-        val rows = (appRows + gapRows).sortedByDescending { it.start }
+        val boundaries = ArrayList<Long>()
+        for (s in screens) {
+            boundaries += s.start
+            if (!s.ongoing) boundaries += s.end
+        }
+        for ((a, b) in lockPairs) {
+            boundaries += a.end
+            boundaries += b.start
+        }
+        val pad = BatteryPeriods.MATCH_WINDOW_MS
+        val samples = if (boundaries.isEmpty()) emptyList() else repo.batterySamples(
+            boundaries.minOrNull()!! - pad,
+            boundaries.maxOrNull()!! + pad
+        )
+        val currentLevel = if (screens.any { it.ongoing && nowMs - it.end <= ONGOING_STALE_MS }) {
+            BatteryLevel.read(ctx)
+        } else {
+            null
+        }
+
+        val batteryRows = screens.mapNotNull { s ->
+            val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
+            val startSample = BatteryPeriods.match(samples, s.start, BatteryKind.SCREEN_ON)
+                ?: return@mapNotNull null
+            val live = s.ongoing && nowMs - s.end <= ONGOING_STALE_MS
+            val endLevel = if (live) {
+                currentLevel
+            } else {
+                BatteryPeriods.match(samples, s.end, BatteryKind.SCREEN_OFF)?.level
+            }
+            val delta = BatteryPeriods.delta(startSample.level, endLevel) ?: return@mapNotNull null
+            TimelineRow.Battery(
+                from = span.first,
+                to = if (live) nowMs else span.second,
+                delta = delta,
+                ongoing = live
+            )
+        }
+
+        val lockPeriods = lockPairs.mapNotNull { (a, b) ->
+            val start = BatteryPeriods.match(samples, a.end, BatteryKind.SCREEN_OFF)
+                ?: return@mapNotNull null
+            val end = BatteryPeriods.match(samples, b.start, BatteryKind.SCREEN_ON)
+                ?: return@mapNotNull null
+            val delta = BatteryPeriods.delta(start.level, end.level)
+                ?: return@mapNotNull null
+            BatteryLockPeriod(a.end, b.start, delta)
+        }
+
+        val gapRows = buildGapRows(
+            screens, dayStart, dayEnd, minEvent, maxEvent, lockPeriods
+        )
+
+        val rows = (appRows + gapRows + batteryRows).sortedWith(
+            compareByDescending<TimelineRow> { it.start }
+                .thenBy { if (it is TimelineRow.Battery) 1 else 0 }
+        )
 
         val hourOn = LongArray(24)
         val hourOff = LongArray(24)
@@ -486,7 +555,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dayStart: Long,
         dayEnd: Long,
         minEvent: Long,
-        maxEvent: Long
+        maxEvent: Long,
+        lockPeriods: List<BatteryLockPeriod>
     ): List<TimelineRow> {
         val out = ArrayList<TimelineRow>()
         var cursor = dayStart
@@ -495,13 +565,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val gapStart = cursor
             val gapEnd = minOf(maxOf(s.start, dayStart), dayEnd)
             if (gapEnd - gapStart >= GAP_MIN_MS) {
-                out += classifyGap(gapStart, gapEnd, minEvent, maxEvent)
+                out += withBattery(
+                    classifyGap(gapStart, gapEnd, minEvent, maxEvent),
+                    gapStart,
+                    gapEnd,
+                    lockPeriods
+                )
             }
             cursor = maxOf(cursor, minOf(s.end, dayEnd))
             if (cursor >= dayEnd) break
         }
         if (dayEnd - cursor >= GAP_MIN_MS) {
-            out += classifyGap(cursor, dayEnd, minEvent, maxEvent)
+            out += withBattery(
+                classifyGap(cursor, dayEnd, minEvent, maxEvent),
+                cursor,
+                dayEnd,
+                lockPeriods
+            )
         }
         return out
     }
@@ -515,6 +595,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TimelineRow.Unknown(from, to)
     } else {
         TimelineRow.Off(from, to)
+    }
+
+    private fun withBattery(
+        row: TimelineRow,
+        from: Long,
+        to: Long,
+        lockPeriods: List<BatteryLockPeriod>
+    ): TimelineRow {
+        val delta = lockPeriods.firstOrNull { it.from < to && it.to > from }?.delta
+        if (delta == null) return row
+        return when (row) {
+            is TimelineRow.Off -> row.copy(battery = delta)
+            is TimelineRow.Unknown -> row.copy(battery = delta)
+            else -> row
+        }
     }
 
     // ------------------------------------------------------------------ 统计
@@ -802,3 +897,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+private data class BatteryLockPeriod(
+    val from: Long,
+    val to: Long,
+    val delta: BatteryDelta
+)

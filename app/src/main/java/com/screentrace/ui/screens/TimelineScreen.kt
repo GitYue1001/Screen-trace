@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.screentrace.data.BatteryDelta
 import com.screentrace.data.EndReason
 import com.screentrace.domain.TimelineCompact
 import com.screentrace.ui.AppViewModel
@@ -189,7 +190,11 @@ private fun DayPage(
     // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
-    val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
+    val rows = if (focusHour < 0) {
+        ui.rows
+    } else {
+        ui.rows.filter { it !is TimelineRow.Battery && overlapsHour(it, hourStart, hourEnd) }
+    }
     val displayRows = if (compact) TimelineCompact.fold(rows, expandedAnchors) else rows
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
@@ -220,8 +225,15 @@ private fun DayPage(
                 items(displayRows, key = { keyOf(it) }) { row ->
                     when (row) {
                         is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
-                        is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
-                        is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                        is TimelineRow.Off -> GapRow(
+                            row.from, row.to, "熄屏", unknown = false,
+                            battery = if (focusHour < 0) row.battery else null
+                        )
+                        is TimelineRow.Unknown -> GapRow(
+                            row.from, row.to, "无采集记录", unknown = true,
+                            battery = if (focusHour < 0) row.battery else null
+                        )
+                        is TimelineRow.Battery -> BatteryRow(row)
                         is TimelineRow.MoreApps -> MoreAppsRow(
                             row = row,
                             expanded = row.anchor in expandedAnchors,
@@ -244,6 +256,7 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
+    is TimelineRow.Battery -> "b-${row.from}-${row.to}"
     is TimelineRow.MoreApps -> "m-${row.anchor}"
 }
 
@@ -252,6 +265,7 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
+    is TimelineRow.Battery -> false
     is TimelineRow.MoreApps -> false
 }
 
@@ -443,7 +457,54 @@ private fun MoreAppsRow(row: TimelineRow.MoreApps, expanded: Boolean, onClick: (
 }
 
 @Composable
-private fun GapRow(from: Long, to: Long, label: String, unknown: Boolean) {
+private fun BatteryRow(row: TimelineRow.Battery) {
+    val delta = row.delta
+    val changeColor = when {
+        delta.change < 0 -> MaterialTheme.colorScheme.tertiary
+        delta.change > 0 -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 64.dp, end = 14.dp, top = 2.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "本次亮屏",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = "解锁 ${delta.startLevel}% → ${if (row.ongoing) "现在" else "锁屏"} ${delta.endLevel}%",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = batteryChangeText(delta),
+            style = MaterialTheme.typography.labelMedium,
+            color = changeColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun GapRow(
+    from: Long,
+    to: Long,
+    label: String,
+    unknown: Boolean,
+    battery: BatteryDelta? = null
+) {
     val color = if (unknown) {
         MaterialTheme.colorScheme.tertiary
     } else {
@@ -477,19 +538,50 @@ private fun GapRow(from: Long, to: Long, label: String, unknown: Boolean) {
             }
         }
         Spacer(Modifier.width(11.dp))
-        Text(
-            text = if (unknown) {
-                "$label · 这段时间没有采集到数据"
-            } else {
-                "$label 至 ${Fmt.hm(to)} · ${Fmt.durationCompact(to - from)}"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (unknown) {
+                    "$label · 这段时间没有采集到数据"
+                } else {
+                    "$label 至 ${Fmt.hm(to)} · ${Fmt.durationCompact(to - from)}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (battery != null) {
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "锁屏 ${battery.startLevel}% → 解锁 ${battery.endLevel}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = batteryChangeText(battery),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            battery.change < 0 -> MaterialTheme.colorScheme.tertiary
+                            battery.change > 0 -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
+}
+
+private fun batteryChangeText(delta: BatteryDelta): String = when {
+    delta.change < 0 -> "耗电 ${-delta.change}%"
+    delta.change > 0 -> "充电 +${delta.change}%"
+    else -> "电量不变"
 }
 
 @Composable

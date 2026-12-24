@@ -5,14 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.screentrace.MainActivity
 import com.screentrace.R
 import com.screentrace.data.Prefs
@@ -37,7 +40,7 @@ import kotlinx.coroutines.withContext
  * 轮询间隔是自适应的：
  * - **亮屏 20 秒**。此时用户在频繁切换应用，时间线需要接近实时。
  * - **熄屏 5 分钟**。熄屏期间唯一会产生的系统事件就是「熄屏」本身，
- *   而它已经被 [ScreenStateReceiver] 的广播即时处理，高频轮询没有任何收益。
+ *   而它已经被本服务内注册的亮灭屏广播即时处理，高频轮询没有任何收益。
  *
  * 更关键的一点：这个循环**不会主动唤醒设备**。
  * 前台服务不等于 WakeLock——它只是提高进程优先级，不阻止 CPU 休眠。
@@ -52,12 +55,27 @@ class CollectorService : Service() {
     private lateinit var prefs: Prefs
     private lateinit var collector: UsageCollector
     private lateinit var restReminder: RestReminder
+    private val screenEventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { ScreenEventRecorder.handle(context, intent.action) }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
         collector = UsageCollector(this)
         restReminder = RestReminder(this)
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ContextCompat.registerReceiver(
+            this, screenEventReceiver, screenFilter, ContextCompat.RECEIVER_EXPORTED
+        )
         createChannel()
     }
 
@@ -73,7 +91,7 @@ class CollectorService : Service() {
         while (scope.isActive) {
             // 亮屏 20 秒（用户在切换应用，时间线需要实时性），
             // 熄屏退避到 5 分钟——熄屏期间唯一会发生的系统事件就是「熄屏」本身，
-            // 而它已经被 ScreenStateReceiver 的广播即时处理了，高频轮询没有收益。
+            // 而它已经被服务内动态注册的广播即时处理了，高频轮询没有收益。
             var nextDelay = if (isInteractive()) POLL_SCREEN_ON_MS else POLL_SCREEN_OFF_MS
             try {
                 if (prefs.collectingEnabled && Permissions.hasUsageAccess(this)) {
@@ -156,6 +174,7 @@ class CollectorService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenEventReceiver) }
         restReminder.release()
         scope.cancel()
         super.onDestroy()

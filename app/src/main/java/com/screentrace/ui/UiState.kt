@@ -1,6 +1,7 @@
 package com.screentrace.ui
 
 import com.screentrace.data.AppUsageTotal
+import com.screentrace.data.BatteryDelta
 import java.time.LocalDate
 
 data class PermUi(
@@ -45,12 +46,30 @@ sealed interface TimelineRow {
     }
 
     /** 确认熄屏的时间段 */
-    data class Off(val from: Long, val to: Long) : TimelineRow {
+    data class Off(
+        val from: Long,
+        val to: Long,
+        val battery: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = from
     }
 
     /** 无采集记录的时间段（服务被停、系统未记录、安装前） */
-    data class Unknown(val from: Long, val to: Long) : TimelineRow {
+    data class Unknown(
+        val from: Long,
+        val to: Long,
+        val battery: BatteryDelta? = null
+    ) : TimelineRow {
+        override val start: Long get() = from
+    }
+
+    /** 一段亮屏期间的电量变化；from 为本次亮屏的开始时间 */
+    data class Battery(
+        val from: Long,
+        val to: Long,
+        val delta: BatteryDelta,
+        val ongoing: Boolean = false
+    ) : TimelineRow {
         override val start: Long get() = from
     }
 

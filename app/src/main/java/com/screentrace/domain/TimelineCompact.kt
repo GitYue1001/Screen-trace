@@ -25,12 +25,13 @@ object TimelineCompact {
             val apps = rows.subList(index, end).filterIsInstance<TimelineRow.App>()
             val anchor = apps.last().ui.start
             out += apps.first()
-            if (apps.size > 1) {
+            if (apps.size > 2) {
+                out += TimelineRow.MoreApps(anchor, apps.size - 2)
                 if (anchor in expanded) {
                     out.addAll(apps.subList(1, apps.size - 1))
-                } else {
-                    out += TimelineRow.MoreApps(anchor, apps.size - 2)
                 }
+            }
+            if (apps.size > 1) {
                 out += apps.last()
             }
             index = end

@@ -46,6 +46,10 @@ val useReleaseSigning = releaseKeystorePath != null &&
  */
 val appIdSuffix: String = (project.findProperty("stAppIdSuffix") as String?)?.trim().orEmpty()
 
+/** 可选桌面名覆盖：`-PstAppLabel=屏迹-Codex`；不传时保持 debug / 屏迹测试的原有行为。 */
+val appLabelOverride: String? =
+    (project.findProperty("stAppLabel") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "com.screentrace"
     compileSdk = 37
@@ -58,8 +62,8 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         // 测试包换个名字，桌面上能和正式版区分开
-        manifestPlaceholders["appLabel"] =
-            if (appIdSuffix.isEmpty()) "@string/app_name" else "屏迹测试"
+        manifestPlaceholders["appLabel"] = appLabelOverride
+            ?: if (appIdSuffix.isEmpty()) "@string/app_name" else "屏迹测试"
     }
 
     signingConfigs {
