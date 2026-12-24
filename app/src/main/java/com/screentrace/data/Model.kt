@@ -70,6 +70,15 @@ data class RawEvent(
     val cls: String = ""
 )
 
+/** 电量采样点：亮灭屏边界与采集时记录的瞬时电量。 */
+data class BatterySample(
+    val ts: Long,
+    /** 0..100 的百分比 */
+    val level: Int,
+    /** 采样时是否处于充电状态 */
+    val charging: Boolean
+)
+
 /** 应用前台会话（已合成，落库到 sessions 表）。 */
 data class AppSession(
     val id: Long = 0,

@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -53,12 +55,48 @@ class CollectorService : Service() {
     private lateinit var collector: UsageCollector
     private lateinit var restReminder: RestReminder
 
+    /**
+     * 亮灭屏边界电量采样。
+     *
+     * SCREEN_ON / SCREEN_OFF 不会送达 manifest 声明的接收器（实测 API 37 上 ScreenStateReceiver
+     * 收不到，仅有轮询采集），所以必须由常驻的前台服务在运行时注册才能拿到解锁/锁屏时刻；
+     * 电量在 onReceive 里同步拍下，再切到 IO 落库，避免数据库写入拖慢广播回调。
+     */
+    private val boundaryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT -> {
+                    val sample = runCatching { BatteryRecorder(context).snapshot() }.getOrNull() ?: return
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { BatteryRecorder(context).recordBoundary(sample) }
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
         collector = UsageCollector(this)
         restReminder = RestReminder(this)
         createChannel()
+        registerBoundaryReceiver()
+    }
+
+    private fun registerBoundaryReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(boundaryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(boundaryReceiver, filter)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -156,6 +194,7 @@ class CollectorService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(boundaryReceiver) }
         restReminder.release()
         scope.cancel()
         super.onDestroy()

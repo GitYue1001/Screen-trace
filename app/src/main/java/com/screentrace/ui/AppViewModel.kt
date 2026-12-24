@@ -14,6 +14,7 @@ import com.screentrace.data.EventRepository
 import com.screentrace.data.IngestResult
 import com.screentrace.data.Prefs
 import com.screentrace.data.ScreenSession
+import com.screentrace.domain.BatteryTimeline
 import com.screentrace.domain.RestAccumulator
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
@@ -412,8 +413,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val gapRows = buildGapRows(screens, dayStart, dayEnd, minEvent, maxEvent)
+        val batteryRows = buildBatteryRows(date, screens, dayStart, dayEnd, nowMs)
 
-        val rows = (appRows + gapRows).sortedByDescending { it.start }
+        // 起点相同时：应用行在山顶（同刻解锁的首个应用），熄屏行在锁屏电量行上方
+        val rows = (appRows + gapRows + batteryRows).sortedWith(
+            compareByDescending<TimelineRow> { it.start }.thenByDescending { rowRank(it) }
+        )
         // 精简模式按亮屏段分组，跨天裁切后的区间与 rows 里的应用时间口径一致
         val screenSpans = screens.mapNotNull { s ->
             val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
@@ -522,6 +527,94 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TimelineRow.Unknown(from, to)
     } else {
         TimelineRow.Off(from, to)
+    }
+
+    /**
+     * 电量小结行：每个亮屏段（解锁 → 锁屏）与每个锁屏段（锁屏 → 下次解锁）各一条。
+     *
+     * 采样查询范围向当天前后各扩 [BATTERY_LOOKBACK_MS]，这样跨夜锁屏、跨午夜会话
+     * 都能在解锁当天找到两端电量；无任何样本的旧日期不会生成任何行，界面保持原样。
+     */
+    private fun buildBatteryRows(
+        date: LocalDate,
+        screens: List<ScreenSession>,
+        dayStart: Long,
+        dayEnd: Long,
+        nowMs: Long
+    ): List<TimelineRow.Battery> {
+        val samples = repo.batterySamples(dayStart - BATTERY_LOOKBACK_MS, dayEnd + BATTERY_LOOKBACK_MS)
+        if (samples.isEmpty()) return emptyList()
+
+        val zone = ZoneId.systemDefault()
+        fun dateOf(ts: Long): LocalDate = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
+
+        val out = ArrayList<TimelineRow.Battery>()
+        // 当天首个亮屏之前的最后一次熄屏：跨夜锁屏段的锁屏边界；限制回溯范围，避免把几天前的锁屏算成一夜
+        val prevEndBeforeDay = repo.lastScreenEndBefore(dayStart)
+            .takeIf { it > 0L && dayStart - it <= BATTERY_LOOKBACK_MS }
+
+        for (i in screens.indices) {
+            val s = screens[i]
+            // 跨午夜在前一天开始的会话：解锁发生在昨天，小结归昨天那页，避免两天重复
+            if (s.start !in dayStart until dayEnd) continue
+
+            val usage = BatteryTimeline.usageSegment(
+                start = s.start,
+                end = s.end,
+                ongoing = s.ongoing,
+                samples = samples
+            )
+            if (usage.hasData) {
+                out += TimelineRow.Battery(
+                    key = "u-${s.start}",
+                    start = s.start,
+                    end = s.end,
+                    lockPeriod = false,
+                    segment = usage
+                )
+            }
+
+            val prevLock = if (i > 0) screens[i - 1].end else prevEndBeforeDay ?: continue
+            if (prevLock < s.start) {
+                val lock = BatteryTimeline.lockSegment(prevLock, s.start, samples)
+                if (lock.hasData) {
+                    out += TimelineRow.Battery(
+                        key = "l-$prevLock-${s.start}",
+                        start = prevLock,
+                        end = s.start,
+                        lockPeriod = true,
+                        segment = lock,
+                        crossDay = dateOf(prevLock) != dateOf(s.start)
+                    )
+                }
+            }
+        }
+
+        // 今天当前正锁屏（最后一段已熄屏且没有进行中的亮屏）：只显示锁屏电量，待下次解锁结算
+        if (date == LocalDate.now()) {
+            val last = screens.lastOrNull()
+            if (last != null && !last.ongoing && screens.none { it.ongoing }) {
+                val pending = BatteryTimeline.lockSegment(last.end, null, samples)
+                if (pending.startLevel != null) {
+                    out += TimelineRow.Battery(
+                        key = "p-${last.end}",
+                        start = last.end,
+                        end = maxOf(last.end, nowMs),
+                        lockPeriod = true,
+                        segment = pending
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    /** 同一时间戳的排序权重：应用行 > 熄屏/无采集行 > 亮屏电量行 > 锁屏电量行 */
+    private fun rowRank(row: TimelineRow): Int = when (row) {
+        is TimelineRow.App -> 4
+        is TimelineRow.Off, is TimelineRow.Unknown -> 3
+        is TimelineRow.Details -> 2
+        is TimelineRow.Battery -> if (row.lockPeriod) 1 else 2
     }
 
     // ------------------------------------------------------------------ 统计
@@ -803,6 +896,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         /** 日缓存保留范围（前后各多少天）。滑出这个范围后重新查库，代价只有一次查询。 */
         private const val CACHE_DAYS = 7L
+
+        /** 电量采样与跨夜锁屏边界的回溯窗口：覆盖前一天锁屏到次日解锁 */
+        private const val BATTERY_LOOKBACK_MS = 24 * 60 * 60_000L
 
         fun factory(app: Application) = viewModelFactory {
             initializer { AppViewModel(app) }

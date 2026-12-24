@@ -1,6 +1,7 @@
 package com.screentrace.ui
 
 import com.screentrace.data.AppUsageTotal
+import com.screentrace.domain.BatterySegment
 import java.time.LocalDate
 
 data class PermUi(
@@ -60,6 +61,19 @@ sealed interface TimelineRow {
         val hiddenCount: Int,
         val expanded: Boolean,
         override val start: Long
+    ) : TimelineRow
+
+    /** 亮屏段 / 锁屏段的电量小结行；[start] 取段起点（亮屏段=解锁时刻，锁屏段=锁屏时刻） */
+    data class Battery(
+        val key: String,
+        override val start: Long,
+        /** 仅用于小时筛选的区间终点 */
+        val end: Long,
+        /** true = 锁屏段（锁屏 → 解锁），false = 亮屏段（解锁 → 锁屏） */
+        val lockPeriod: Boolean,
+        val segment: BatterySegment,
+        /** 锁屏段跨越自然日（跨夜） */
+        val crossDay: Boolean = false
     ) : TimelineRow
 }
 

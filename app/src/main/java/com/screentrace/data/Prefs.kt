@@ -102,6 +102,11 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_LAST_ERROR, null)
         set(value) = sp.edit { putString(KEY_LAST_ERROR, value) }
 
+    /** 上次电量采样时刻：用于采集补点的 5 分钟节流，避免每次 ingest 都写库 */
+    var lastBatterySampleAt: Long
+        get() = sp.getLong(KEY_LAST_BATTERY_AT, 0L)
+        set(value) = sp.edit { putLong(KEY_LAST_BATTERY_AT, value) }
+
     private companion object {
         const val KEY_ENABLED = "collecting_enabled"
         const val KEY_RETENTION = "retention_days"
@@ -118,5 +123,6 @@ class Prefs(context: Context) {
         const val KEY_LAST_INGEST_AT = "last_ingest_at"
         const val KEY_LAST_INSERTED = "last_ingest_inserted"
         const val KEY_LAST_ERROR = "last_ingest_error"
+        const val KEY_LAST_BATTERY_AT = "last_battery_sample_at"
     }
 }

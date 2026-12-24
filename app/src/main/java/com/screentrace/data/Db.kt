@@ -92,6 +92,8 @@ class Db private constructor(context: Context) :
             )
             """.trimIndent()
         )
+
+        createBatteryTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -109,11 +111,28 @@ class Db private constructor(context: Context) :
             db.execSQL("DELETE FROM t_session")
             db.execSQL("DELETE FROM t_screen")
         }
+        if (oldVersion < 4) {
+            // v4：新增电量采样表。系统没有历史电量接口，只能从本版起边用边记，
+            // 历史日期保持无电量显示，不需要清理任何已有数据。
+            createBatteryTable(db)
+        }
+    }
+
+    private fun createBatteryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS t_battery_sample (
+                ts       INTEGER PRIMARY KEY,
+                level    INTEGER NOT NULL,
+                charging INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     companion object {
         private const val NAME = "screentrace.db"
-        private const val VERSION = 3
+        private const val VERSION = 4
 
         @Volatile
         private var instance: Db? = null

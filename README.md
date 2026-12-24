@@ -2,7 +2,7 @@
 
 [![Build APK](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml/badge.svg)](https://github.com/GitYue1001/Screen-trace/actions/workflows/build.yml)
 
-Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
+Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，并在每次解锁/锁屏时记录电量、结算每段亮屏与锁屏期间的耗电或充电量，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
 - 版本：`1.2.5`（versionCode 1）
@@ -145,9 +145,11 @@ app/src/main/java/com/screentrace/
 │  └─ Prefs.kt                  设置与采集状态
 ├─ domain/
 │  ├─ Synthesizer.kt            事件流 → 会话的还原算法（纯函数）
-│  └─ RestAccumulator.kt        连续用眼累计（跨亮屏合并，纯函数）
+│  ├─ RestAccumulator.kt        连续用眼累计（跨亮屏合并，纯函数）
+│  └─ BatteryTimeline.kt        亮屏/锁屏段电量边界匹配与差值结算（纯函数）
 ├─ collect/
 │  ├─ UsageCollector.kt         从 UsageStatsManager 增量拉取（单一真相源）
+│  ├─ BatteryRecorder.kt        解锁/锁屏边界与采集时记录电量采样
 │  ├─ CollectorService.kt       前台服务，自适应轮询（亮屏 20s / 熄屏 5min）
 │  ├─ RestReminder.kt           阈值判断、每日休息次数
 │  ├─ RestOverlay.kt            全屏休息遮罩（WindowManager 悬浮窗）
@@ -189,6 +191,8 @@ app/src/main/java/com/screentrace/
 **「熄屏」和「无采集记录」必须分开。** 两者在时间线上都表现为空白，但一个是真实行为、
 一个是数据质量问题。混在一起会得出错误结论，所以用不同颜色和文案严格区分。
 
+**电量只在边界采样，不常驻监听。** 解锁/锁屏广播到达时同步拍下电量（`t_battery_sample`），采集轮询顺带每 5 分钟补一个样本；时间线按 `t_screen` 给每个亮屏段、锁屏段各生成一条电量小结，`Δ = 终点 − 起点` 为负写「耗电」、为正写「充电」，边界 ±2 分钟内无样本就不显示该行。系统没有历史电量接口，所以更早的日期没有电量数据；也不新增电池权限。
+
 **精简模式按亮屏段折叠，不改统计口径。** 每个 `t_screen` 亮屏段只显示解锁后第一个与锁屏前最后一个应用，中间的会话折叠成「查看详情」，展开状态按天与亮屏段独立保存；熄屏 / 无采集记录行照常显示以保留段边界。折叠在 UI 层完成，统计与 CSV 导出始终读完整会话。
 
 **连续用眼提醒不是「单段亮屏计时」。** 真实使用是「用 10 分钟 → 回条消息 → 再接着用」，
@@ -206,4 +210,5 @@ app/src/main/java/com/screentrace/
 
 - Android **不提供「应用被关闭」事件**，本应用记录的是「应用退出前台」（语义见设计文档第一节）
 - 系统对 UsageEvents 的保留期有限（通常几天），超期数据无法回填，时间线会标注「无采集记录」
+- 系统不提供历史电量查询，电量采样只从安装本版后开始积累，更早的日期不显示电量行
 - 部分厂商 ROM 会冻结后台进程，需要手动允许自启动

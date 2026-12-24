@@ -39,6 +39,7 @@ class UsageCollector(context: Context) {
     private val appContext = context.applicationContext
     private val repo = EventRepository(appContext)
     private val prefs = Prefs(appContext)
+    private val battery = BatteryRecorder(appContext)
 
     /**
      * 采集入口。整段（读游标 → 写事件 → 重算会话）都在 [DbLock] 内完成。
@@ -86,6 +87,10 @@ class UsageCollector(context: Context) {
             // 通知界面：有新数据了。放在会话重算之后，否则界面可能读到还没更新的会话表。
             IngestBus.notifyInserted()
         }
+
+        // 顺带补一个电量采样（内部 5 分钟节流）：个别亮灭屏广播被系统拦截时，
+        // 仍能在边界附近留下样本；失败不影响采集结果。
+        runCatching { battery.recordIfDue() }
 
         val elapsed = System.currentTimeMillis() - started
 

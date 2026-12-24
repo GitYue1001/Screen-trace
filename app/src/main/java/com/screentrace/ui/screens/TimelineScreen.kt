@@ -21,6 +21,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentrace.data.EndReason
+import com.screentrace.domain.BatteryTimeline
 import com.screentrace.ui.AppViewModel
 import com.screentrace.ui.CompactTimeline
 import com.screentrace.ui.TimelineRow
@@ -233,6 +235,7 @@ private fun DayPage(
                         is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
                         is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
                         is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                        is TimelineRow.Battery -> BatteryRow(row)
                         is TimelineRow.Details -> DetailsRow(row, onToggle = {
                             expandedSegments = if (row.expanded) {
                                 expandedSegments - row.segmentKey
@@ -252,6 +255,7 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
     is TimelineRow.Details -> "d-${row.segmentKey}-${row.expanded}"
+    is TimelineRow.Battery -> "bat-${row.key}"
 }
 
 /** 该行是否与 [from, to) 有交集。三类行都按区间判断，不按起点。 */
@@ -259,8 +263,73 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
+    is TimelineRow.Battery -> row.start < to && row.end > from
     // 折叠行在小时筛选之后才生成，不会走到这里
     is TimelineRow.Details -> true
+}
+
+@Composable
+private fun BatteryRow(row: TimelineRow.Battery) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = Fmt.hm(row.start),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.width(44.dp)
+        )
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.BatteryStd,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Spacer(Modifier.width(11.dp))
+        Text(
+            text = batteryRowText(row),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun batteryRowText(row: TimelineRow.Battery): String {
+    val s = row.segment
+    val sb = StringBuilder()
+    if (row.lockPeriod) {
+        sb.append(if (row.crossDay) "跨夜锁屏" else "锁屏期间")
+        sb.append(" · ")
+    } else {
+        sb.append("本段亮屏 · ")
+    }
+    when {
+        s.startLevel != null && s.endLevel != null && s.delta != null -> {
+            if (row.lockPeriod) {
+                sb.append("锁屏 ${s.startLevel}% → 解锁 ${s.endLevel}% · ")
+            } else {
+                sb.append("解锁 ${s.startLevel}% → 锁屏 ${s.endLevel}% · ")
+            }
+            sb.append(BatteryTimeline.deltaText(s.delta))
+        }
+        row.lockPeriod && s.ongoing && s.startLevel != null ->
+            sb.append("锁屏 ${s.startLevel}% · 待解锁后结算")
+        !row.lockPeriod && s.ongoing && s.startLevel != null ->
+            sb.append("解锁 ${s.startLevel}% · 亮屏中")
+        s.startLevel != null ->
+            sb.append("${if (row.lockPeriod) "锁屏" else "解锁"} ${s.startLevel}%")
+        s.endLevel != null ->
+            sb.append("${if (row.lockPeriod) "解锁" else "锁屏"} ${s.endLevel}%")
+    }
+    return sb.toString()
 }
 
 @Composable

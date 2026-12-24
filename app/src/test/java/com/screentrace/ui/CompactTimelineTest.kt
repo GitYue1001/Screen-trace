@@ -1,5 +1,6 @@
 package com.screentrace.ui
 
+import com.screentrace.domain.BatterySegment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +27,7 @@ class CompactTimelineTest {
             is TimelineRow.Details -> "详情(${row.hiddenCount},${row.expanded})"
             is TimelineRow.Off -> "熄屏"
             is TimelineRow.Unknown -> "无采集"
+            is TimelineRow.Battery -> "电量"
         }
     }
 
@@ -81,6 +83,22 @@ class CompactTimelineTest {
         val rows = listOf(app(700L, "段外"), app(500L, "D"), app(300L, "B"), app(200L, "A"))
         assertEquals(
             listOf("段外", "D", "详情(1,false)", "A"),
+            labels(CompactTimeline.fold(rows, listOf(span1)))
+        )
+    }
+
+    @Test
+    fun `电量行原样保留且不计入折叠条数`() {
+        val battery = TimelineRow.Battery(
+            key = "u-100",
+            start = 100L,
+            end = 500L,
+            lockPeriod = false,
+            segment = BatterySegment(100L, 500L, 80, 75, -5, false)
+        )
+        val rows = listOf(app(500L, "D"), app(400L, "C"), app(300L, "B"), app(200L, "A"), battery)
+        assertEquals(
+            listOf("D", "详情(2,false)", "A", "电量"),
             labels(CompactTimeline.fold(rows, listOf(span1)))
         )
     }

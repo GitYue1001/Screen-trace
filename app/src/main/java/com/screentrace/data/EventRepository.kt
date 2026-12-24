@@ -286,6 +286,38 @@ class EventRepository(context: Context) {
         return out
     }
 
+    // ---------------------------------------------------------------- 电量采样
+
+    /** 写入一个电量采样点。同一毫秒已有样本时保留先到的（边界采样优先于采集补点）。 */
+    fun insertBatterySample(sample: BatterySample): Boolean {
+        val cv = ContentValues().apply {
+            put("ts", sample.ts)
+            put("level", sample.level.coerceIn(0, 100))
+            put("charging", if (sample.charging) 1 else 0)
+        }
+        return helper.writableDatabase.insertWithOnConflict(
+            "t_battery_sample", null, cv, SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
+    }
+
+    /** 区间内电量采样，按时间升序；两端都包含，边界匹配需要跨出当天一点。 */
+    fun batterySamples(fromTs: Long, toTs: Long): List<BatterySample> {
+        val out = ArrayList<BatterySample>(64)
+        helper.readableDatabase.rawQuery(
+            "SELECT ts, level, charging FROM t_battery_sample WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
+            arrayOf(fromTs.toString(), toTs.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += BatterySample(c.getLong(0), c.getInt(1), c.getInt(2) == 1)
+            }
+        }
+        return out
+    }
+
+    /** 早于 [ts] 最近一次熄屏会话的结束时刻（跨夜锁屏段用它找真实锁屏边界），没有则 0。 */
+    fun lastScreenEndBefore(ts: Long): Long =
+        scalarLong("SELECT IFNULL(MAX(end_ts), 0) FROM t_screen WHERE end_ts <= $ts")
+
     // ---------------------------------------------------------------- 维护
 
     /**
@@ -300,6 +332,7 @@ class EventRepository(context: Context) {
         var removed = 0
         db.transaction {
             removed += delete("t_event", "ts < ?", arrayOf(cutoffTs.toString()))
+            delete("t_battery_sample", "ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_session", "end_ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_screen", "end_ts < ?", arrayOf(cutoffTs.toString()))
         }
@@ -329,6 +362,7 @@ class EventRepository(context: Context) {
         val db = helper.writableDatabase
         db.transaction {
             delete("t_event", null, null)
+            delete("t_battery_sample", null, null)
             delete("t_session", null, null)
             delete("t_screen", null, null)
         }
