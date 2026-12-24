@@ -105,6 +105,18 @@ android {
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
     }
+
+    // 构建产物按「包名-版本」另存一份，方便并存包与正式包区分；原 app-release.apk 保留给 CI
+    afterEvaluate {
+        tasks.named("assembleRelease").configure {
+            doLast {
+                val releaseDir = File(layout.buildDirectory.get().asFile, "outputs/apk/release")
+                val src = File(releaseDir, "app-release.apk")
+                val named = File(releaseDir, "${android.defaultConfig.applicationId}-${android.defaultConfig.versionName}.apk")
+                if (src.exists()) src.copyTo(named, overwrite = true)
+            }
+        }
+    }
 }
 
 kotlin {

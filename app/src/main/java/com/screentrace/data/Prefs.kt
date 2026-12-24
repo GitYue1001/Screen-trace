@@ -26,6 +26,11 @@ class Prefs(context: Context) {
         }
         set(value) = sp.edit { putInt(KEY_STATS_RANGE, value) }
 
+    /** 时间线精简模式：每次亮屏只显示首尾应用，中间应用点「查看详情」展开 */
+    var timelineCompact: Boolean
+        get() = sp.getBoolean(KEY_TIMELINE_COMPACT, false)
+        set(value) = sp.edit { putBoolean(KEY_TIMELINE_COMPACT, value) }
+
     /** 连续用眼提醒总开关（默认关闭） */
     var restEnabled: Boolean
         get() = sp.getBoolean(KEY_REST_ENABLED, false)
@@ -101,6 +106,7 @@ class Prefs(context: Context) {
         const val KEY_ENABLED = "collecting_enabled"
         const val KEY_RETENTION = "retention_days"
         const val KEY_STATS_RANGE = "stats_default_range_days"
+        const val KEY_TIMELINE_COMPACT = "timeline_compact"
         const val KEY_REST_ENABLED = "rest_enabled"
         const val KEY_REST_THRESHOLD = "rest_threshold_minutes"
         const val KEY_REST_SECONDS = "rest_rest_seconds"

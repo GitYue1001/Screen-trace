@@ -53,6 +53,11 @@ sealed interface TimelineRow {
     data class Unknown(val from: Long, val to: Long) : TimelineRow {
         override val start: Long get() = from
     }
+
+    /** 精简模式下夹在某次亮屏首尾应用之间的展开入口；anchor 为该次亮屏第一个应用的开始时间 */
+    data class MoreApps(val anchor: Long, val hiddenCount: Int) : TimelineRow {
+        override val start: Long get() = anchor
+    }
 }
 
 data class DayHeaderUi(
@@ -134,6 +139,7 @@ data class SettingsUi(
     val collecting: Boolean = true,
     val retentionDays: Int = 90,
     val statsDefaultRangeDays: Int = 7,
+    val timelineCompact: Boolean = false,
     val restEnabled: Boolean = false,
     val restThresholdMinutes: Int = 30,
     val restRestSeconds: Int = 20,

@@ -180,6 +180,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.value = settings.value.copy(statsDefaultRangeDays = days)
     }
 
+    fun setTimelineCompact(enabled: Boolean) {
+        prefs.timelineCompact = enabled
+        settings.value = settings.value.copy(timelineCompact = enabled)
+    }
+
     /**
      * 每次点底部「统计」都套用保存的默认范围（决定 pager 初始停在哪一页），
      * 同时立刻开始预取近 7 天聚合：单日默认页停在今天，它紧邻近 7 天页，
@@ -725,6 +730,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collecting = prefs.collectingEnabled,
             retentionDays = prefs.retentionDays,
             statsDefaultRangeDays = prefs.statsDefaultRangeDays,
+            timelineCompact = prefs.timelineCompact,
             restEnabled = restEnabled,
             restThresholdMinutes = prefs.restThresholdMinutes,
             restRestSeconds = prefs.restRestSeconds,

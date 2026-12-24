@@ -146,6 +146,32 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                CardDivider()
+
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "时间线精简模式",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "熄屏段照常显示；每次亮屏只显示首尾应用，其余记录点该段「查看详情」展开",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = ui.timelineCompact,
+                        onCheckedChange = { vm.setTimelineCompact(it) }
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
         }

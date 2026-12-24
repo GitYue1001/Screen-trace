@@ -167,6 +167,7 @@ fun AppRoot() {
                     tab == 0 -> TimelineScreen(
                         vm = vm,
                         ui = timeline,
+                        compact = settings.timelineCompact,
                         onOpenDetail = { vm.openDetail(it) }
                     )
                     tab == 1 -> RestScreen(vm = vm, perms = perms, ui = settings)

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentrace.data.EndReason
+import com.screentrace.domain.TimelineCompact
 import com.screentrace.ui.AppViewModel
 import com.screentrace.ui.TimelineRow
 import com.screentrace.ui.TimelineUi
@@ -71,6 +72,7 @@ private const val JUMP_PAGES = 3
 fun TimelineScreen(
     vm: AppViewModel,
     ui: TimelineUi,
+    compact: Boolean,
     onOpenDetail: (String) -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -124,6 +126,7 @@ fun TimelineScreen(
         DayPage(
             date = date,
             ui = cache[date] ?: TimelineUi.empty(date, loading = true),
+            compact = compact,
             onPick = { showPicker = true },
             onToday = { vm.selectDate(LocalDate.now()) },
             onShift = { vm.shiftDate(it.toLong()) },
@@ -167,16 +170,19 @@ fun TimelineScreen(
 private fun DayPage(
     date: LocalDate,
     ui: TimelineUi,
+    compact: Boolean,
     onPick: () -> Unit,
     onToday: () -> Unit,
     onShift: (Int) -> Unit,
     onOpenDetail: (String) -> Unit
 ) {
     var focusHour by remember(date) { mutableIntStateOf(-1) }
+    var expandedAnchors by remember(date) { mutableStateOf(emptySet<Long>()) }
     val listState = rememberLazyListState()
 
     // 切换筛选后列表内容整体换掉了，回到顶部；否则会停在旧的滚动位置上看着像空了
     LaunchedEffect(focusHour) { listState.scrollToItem(0) }
+    LaunchedEffect(compact) { listState.scrollToItem(0) }
 
     // 选中某小时后只保留与该小时相交的记录。
     // 熄屏 / 无采集段也要按区间判断而不是按起点：22:00 开始的整夜熄屏，
@@ -184,6 +190,7 @@ private fun DayPage(
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
     val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
+    val displayRows = if (compact) TimelineCompact.fold(rows, expandedAnchors) else rows
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
     Column(Modifier.fillMaxSize()) {
@@ -210,11 +217,22 @@ private fun DayPage(
             if (rows.isEmpty()) {
                 item(key = "empty") { EmptyDay(ui, focusHour) }
             } else {
-                items(rows, key = { keyOf(it) }) { row ->
+                items(displayRows, key = { keyOf(it) }) { row ->
                     when (row) {
                         is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
                         is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
                         is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                        is TimelineRow.MoreApps -> MoreAppsRow(
+                            row = row,
+                            expanded = row.anchor in expandedAnchors,
+                            onClick = {
+                                expandedAnchors = if (row.anchor in expandedAnchors) {
+                                    expandedAnchors - row.anchor
+                                } else {
+                                    expandedAnchors + row.anchor
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -226,6 +244,7 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
+    is TimelineRow.MoreApps -> "m-${row.anchor}"
 }
 
 /** 该行是否与 [from, to) 有交集。三类行都按区间判断，不按起点。 */
@@ -233,6 +252,7 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
+    is TimelineRow.MoreApps -> false
 }
 
 @Composable
@@ -387,6 +407,37 @@ private fun OngoingChip() {
             text = "进行中",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    }
+}
+
+@Composable
+private fun MoreAppsRow(row: TimelineRow.MoreApps, expanded: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 64.dp, end = 14.dp, top = 2.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (expanded) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (expanded) {
+                "收起详情"
+            } else {
+                "查看详情 · 本次亮屏还有 ${row.hiddenCount} 段应用"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = if (expanded) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         )
     }
 }
