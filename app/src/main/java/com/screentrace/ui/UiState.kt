@@ -38,10 +38,23 @@ data class AppSessionUi(
     val stale: Boolean = false
 )
 
+/** 贴在应用行上的边界电量：解锁后第一应用带 [unlock]，锁屏前最后应用带 [lock]，进行中应用带 [current] */
+data class AppBatteryUi(
+    val unlock: Int? = null,
+    val lock: Int? = null,
+    val current: Int? = null
+) {
+    val hasAny: Boolean get() = unlock != null || lock != null || current != null
+}
+
 sealed interface TimelineRow {
     val start: Long
 
-    data class App(val ui: AppSessionUi) : TimelineRow {
+    data class App(
+        val ui: AppSessionUi,
+        /** 该应用在所属亮屏段/锁屏段中承担边界角色时显示的电量 */
+        val battery: AppBatteryUi = AppBatteryUi()
+    ) : TimelineRow {
         override val start: Long get() = ui.start
     }
 
@@ -55,12 +68,16 @@ sealed interface TimelineRow {
         override val start: Long get() = from
     }
 
-    /** 精简模式下的「查看详情 / 收起」占位行，点击按 [segmentKey] 切换整段展开 */
+    /**
+     * 精简模式下的「查看详情 / 收起」占位行，点击按 [segmentKey] 切换整段展开。
+     * [batteryDelta] 为该亮屏段的净电量变化（负耗电、正充电），并到这一行显示。
+     */
     data class Details(
         val segmentKey: Long,
         val hiddenCount: Int,
         val expanded: Boolean,
-        override val start: Long
+        override val start: Long,
+        val batteryDelta: Int? = null
     ) : TimelineRow
 
     /** 亮屏段 / 锁屏段的电量小结行；[start] 取段起点（亮屏段=解锁时刻，锁屏段=锁屏时刻） */
@@ -73,7 +90,9 @@ sealed interface TimelineRow {
         val lockPeriod: Boolean,
         val segment: BatterySegment,
         /** 锁屏段跨越自然日（跨夜） */
-        val crossDay: Boolean = false
+        val crossDay: Boolean = false,
+        /** 亮屏段电量行对应的亮屏段键（会话起点）；有折叠行时据此让位给折叠行 */
+        val segmentKey: Long? = null
     ) : TimelineRow
 }
 
@@ -101,6 +120,8 @@ data class TimelineUi(
     val hasData: Boolean,
     val header: DayHeaderUi,
     val screenSpans: List<ScreenSpan> = emptyList(),
+    /** 亮屏段键 → 该段净电量变化，供精简模式折叠行显示耗电/充电 */
+    val usageDeltas: Map<Long, Int> = emptyMap(),
     val rows: List<TimelineRow>
 ) {
     companion object {
@@ -110,6 +131,7 @@ data class TimelineUi(
             hasData = false,
             header = DayHeaderUi(0, 0, 0, null, null),
             screenSpans = emptyList(),
+            usageDeltas = emptyMap(),
             rows = emptyList()
         )
     }

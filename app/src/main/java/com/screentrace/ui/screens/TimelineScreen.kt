@@ -203,7 +203,11 @@ private fun DayPage(
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
     val filtered = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
-    val rows = if (compact) CompactTimeline.fold(filtered, ui.screenSpans, expandedSegments) else filtered
+    val rows = if (compact) {
+        CompactTimeline.fold(filtered, ui.screenSpans, expandedSegments, ui.usageDeltas)
+    } else {
+        filtered
+    }
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
     Column(Modifier.fillMaxSize()) {
@@ -351,12 +355,14 @@ private fun DetailsRow(row: TimelineRow.Details, onToggle: () -> Unit) {
             )
         }
         Spacer(Modifier.width(11.dp))
+        val label = if (row.expanded) {
+            "收起中间 ${row.hiddenCount} 条"
+        } else {
+            "查看详情 · 中间还有 ${row.hiddenCount} 条"
+        }
         Text(
-            text = if (row.expanded) {
-                "收起中间 ${row.hiddenCount} 条"
-            } else {
-                "查看详情 · 中间还有 ${row.hiddenCount} 条"
-            },
+            // 该亮屏段的耗电/充电量并到这里：有折叠行时不再单独显示「本段亮屏」电量行
+            text = row.batteryDelta?.let { "$label · ${BatteryTimeline.deltaText(it)}" } ?: label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
@@ -471,6 +477,19 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                     OngoingChip()
                 }
+                // 边界电量贴到对应应用行：解锁后第一个应用 / 锁屏前最后一个应用 / 进行中应用
+                row.battery.unlock?.let {
+                    Spacer(Modifier.width(6.dp))
+                    BatteryTag("解锁 $it%")
+                }
+                row.battery.lock?.let {
+                    Spacer(Modifier.width(6.dp))
+                    BatteryTag("熄屏 $it%")
+                }
+                row.battery.current?.let {
+                    Spacer(Modifier.width(6.dp))
+                    BatteryTag("当前 $it%")
+                }
             }
             Spacer(Modifier.height(2.dp))
             Text(
@@ -518,6 +537,24 @@ private fun OngoingChip() {
             text = "进行中",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    }
+}
+
+/** 应用行上的电量标签：解锁 / 熄屏 / 当前 */
+@Composable
+private fun BatteryTag(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
     }
 }

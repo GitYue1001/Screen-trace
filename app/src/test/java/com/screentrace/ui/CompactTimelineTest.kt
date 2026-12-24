@@ -24,12 +24,29 @@ class CompactTimelineTest {
     private fun labels(rows: List<TimelineRow>): List<String> = rows.map { row ->
         when (row) {
             is TimelineRow.App -> row.ui.label
-            is TimelineRow.Details -> "详情(${row.hiddenCount},${row.expanded})"
+            is TimelineRow.Details -> "详情(${row.hiddenCount},${row.expanded}${row.batteryDelta?.let { ",$it" } ?: ""})"
             is TimelineRow.Off -> "熄屏"
             is TimelineRow.Unknown -> "无采集"
-            is TimelineRow.Battery -> "电量"
+            is TimelineRow.Battery -> if (row.lockPeriod) "锁屏电量" else "亮屏电量"
         }
     }
+
+    private fun usageBattery(start: Long, delta: Int? = -5) = TimelineRow.Battery(
+        key = "u-$start",
+        start = start,
+        end = start + 400L,
+        lockPeriod = false,
+        segment = BatterySegment(start, start + 400L, 80, delta?.let { 80 + it }, delta, false),
+        segmentKey = start
+    )
+
+    private fun lockBattery(start: Long, unlock: Long) = TimelineRow.Battery(
+        key = "l-$start-$unlock",
+        start = start,
+        end = unlock,
+        lockPeriod = true,
+        segment = BatterySegment(start, unlock, 51, 52, 1, false)
+    )
 
     private val span1 = ScreenSpan(key = 100L, from = 100L, to = 600L)
     private val span2 = ScreenSpan(key = 800L, from = 800L, to = 1_300L)
@@ -88,19 +105,57 @@ class CompactTimelineTest {
     }
 
     @Test
-    fun `电量行原样保留且不计入折叠条数`() {
-        val battery = TimelineRow.Battery(
-            key = "u-100",
-            start = 100L,
-            end = 500L,
-            lockPeriod = false,
-            segment = BatterySegment(100L, 500L, 80, 75, -5, false)
+    fun `有折叠行时隐藏独立亮屏电量行并把差值并到折叠行`() {
+        val rows = listOf(
+            app(500L, "D"), app(400L, "C"), app(300L, "B"), app(200L, "A"),
+            usageBattery(100L, -5),
+            lockBattery(50L, 100L)
         )
-        val rows = listOf(app(500L, "D"), app(400L, "C"), app(300L, "B"), app(200L, "A"), battery)
+        val folded = CompactTimeline.fold(
+            rows, listOf(span1), emptySet(), usageDeltas = mapOf(100L to -5)
+        )
         assertEquals(
-            listOf("D", "详情(2,false)", "A", "电量"),
-            labels(CompactTimeline.fold(rows, listOf(span1)))
+            listOf("D", "详情(2,false,-5)", "A", "锁屏电量"),
+            labels(folded)
         )
+        val details = folded[1] as TimelineRow.Details
+        assertEquals(-5, details.batteryDelta)
+        assertEquals(1, folded.count { it is TimelineRow.Battery && it.lockPeriod })
+    }
+
+    @Test
+    fun `没有折叠行时保留独立亮屏电量行`() {
+        val rows = listOf(app(500L, "B"), app(200L, "A"), usageBattery(100L, -5))
+        val folded = CompactTimeline.fold(
+            rows, listOf(span1), emptySet(), usageDeltas = mapOf(100L to -5)
+        )
+        assertEquals(listOf("B", "A", "亮屏电量"), labels(folded))
+        assertTrue(folded.none { it is TimelineRow.Details })
+    }
+
+    @Test
+    fun `展开后折叠行仍带着该段耗电`() {
+        val rows = listOf(
+            app(500L, "D"), app(400L, "C"), app(200L, "A"),
+            usageBattery(100L, 3)
+        )
+        val folded = CompactTimeline.fold(
+            rows, listOf(span1), setOf(span1.key), usageDeltas = mapOf(100L to 3)
+        )
+        assertEquals(
+            listOf("D", "详情(1,true,3)", "C", "A"),
+            labels(folded)
+        )
+    }
+
+    @Test
+    fun `无差值的进行中亮屏段折叠行不显示电量`() {
+        val rows = listOf(
+            app(500L, "D"), app(400L, "C"), app(200L, "A"),
+            usageBattery(100L, delta = null)
+        )
+        val folded = CompactTimeline.fold(rows, listOf(span1), usageDeltas = emptyMap())
+        assertEquals(listOf("D", "详情(1,false)", "A"), labels(folded))
     }
 
     @Test

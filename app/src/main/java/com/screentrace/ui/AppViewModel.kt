@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.screentrace.collect.BatteryRecorder
 import com.screentrace.collect.CollectWorker
 import com.screentrace.collect.CollectorService
 import com.screentrace.collect.Permissions
@@ -413,10 +414,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         val gapRows = buildGapRows(screens, dayStart, dayEnd, minEvent, maxEvent)
-        val batteryRows = buildBatteryRows(date, screens, dayStart, dayEnd, nowMs)
+        val battery = buildTimelineBattery(date, screens, appRows, dayStart, dayEnd, nowMs)
+        // 把解锁/熄屏/当前电量贴到对应边界应用行上
+        val appRowsWithBattery = appRows.map { row ->
+            battery.appBattery[row.ui.id]?.let { row.copy(battery = it) } ?: row
+        }
 
         // 起点相同时：应用行在山顶（同刻解锁的首个应用），熄屏行在锁屏电量行上方
-        val rows = (appRows + gapRows + batteryRows).sortedWith(
+        val rows = (appRowsWithBattery + gapRows + battery.rows).sortedWith(
             compareByDescending<TimelineRow> { it.start }.thenByDescending { rowRank(it) }
         )
         // 精简模式按亮屏段分组，跨天裁切后的区间与 rows 里的应用时间口径一致
@@ -450,6 +455,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hourOff = hourOff.toList()
             ),
             screenSpans = screenSpans,
+            usageDeltas = battery.usageDeltas,
             rows = rows
         )
 
@@ -530,25 +536,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 电量小结行：每个亮屏段（解锁 → 锁屏）与每个锁屏段（锁屏 → 下次解锁）各一条。
+     * 电量信息一次算齐：
+     * - [rows]：锁屏段电量行 + 每个亮屏段的独立电量行（没有折叠行时显示；有折叠行时由 UI 层隐藏）；
+     * - [usageDeltas]：亮屏段键 → 净电量变化，供精简模式折叠行显示耗电/充电；
+     * - [appBattery]：应用会话 id → 贴在应用行上的解锁/熄屏/当前电量。
      *
      * 采样查询范围向当天前后各扩 [BATTERY_LOOKBACK_MS]，这样跨夜锁屏、跨午夜会话
-     * 都能在解锁当天找到两端电量；无任何样本的旧日期不会生成任何行，界面保持原样。
+     * 都能在解锁当天找到两端电量；无任何样本的旧日期不会生成任何电量行，界面保持原样。
      */
-    private fun buildBatteryRows(
+    private fun buildTimelineBattery(
         date: LocalDate,
         screens: List<ScreenSession>,
+        appRows: List<TimelineRow.App>,
         dayStart: Long,
         dayEnd: Long,
         nowMs: Long
-    ): List<TimelineRow.Battery> {
+    ): TimelineBattery {
         val samples = repo.batterySamples(dayStart - BATTERY_LOOKBACK_MS, dayEnd + BATTERY_LOOKBACK_MS)
-        if (samples.isEmpty()) return emptyList()
+        val hasOngoingInDay = screens.any { it.ongoing && it.start in dayStart until dayEnd }
+        // 「当前电量」用此刻系统电量（与状态栏同源）；取不到时退回最近一个采样点
+        val liveLevel = if (hasOngoingInDay) {
+            runCatching { BatteryRecorder(ctx).snapshot(nowMs)?.level }.getOrNull()
+                ?: samples.lastOrNull { it.ts >= dayStart }?.level
+        } else {
+            null
+        }
 
         val zone = ZoneId.systemDefault()
         fun dateOf(ts: Long): LocalDate = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
 
         val out = ArrayList<TimelineRow.Battery>()
+        val usageDeltas = HashMap<Long, Int>()
+        val appBattery = HashMap<Long, AppBatteryUi>()
+
+        fun addBadge(id: Long, unlock: Int? = null, lock: Int? = null, current: Int? = null) {
+            if (unlock == null && lock == null && current == null) return
+            val old = appBattery[id] ?: AppBatteryUi()
+            appBattery[id] = AppBatteryUi(
+                unlock = old.unlock ?: unlock,
+                lock = old.lock ?: lock,
+                current = old.current ?: current
+            )
+        }
+
         // 当天首个亮屏之前的最后一次熄屏：跨夜锁屏段的锁屏边界；限制回溯范围，避免把几天前的锁屏算成一夜
         val prevEndBeforeDay = repo.lastScreenEndBefore(dayStart)
             .takeIf { it > 0L && dayStart - it <= BATTERY_LOOKBACK_MS }
@@ -564,14 +594,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ongoing = s.ongoing,
                 samples = samples
             )
+            usage.delta?.let { usageDeltas[s.start] = it }
             if (usage.hasData) {
                 out += TimelineRow.Battery(
                     key = "u-${s.start}",
                     start = s.start,
                     end = s.end,
                     lockPeriod = false,
-                    segment = usage
+                    segment = usage,
+                    segmentKey = s.start
                 )
+            }
+
+            // 解锁后第一个应用显示解锁电量；锁屏前最后应用显示熄屏电量（进行中显示当前电量）
+            val members = appRows.filter { it.ui.start >= s.start && it.ui.start < s.end }
+            if (members.isNotEmpty()) {
+                val first = members.minWithOrNull(compareBy<TimelineRow.App>({ it.ui.start }, { it.ui.id }))
+                val last = members.maxWithOrNull(compareBy<TimelineRow.App>({ it.ui.start }, { it.ui.id }))
+                first?.let { addBadge(it.ui.id, unlock = usage.startLevel) }
+                last?.let {
+                    addBadge(
+                        it.ui.id,
+                        lock = if (s.ongoing) null else usage.endLevel,
+                        current = if (s.ongoing) liveLevel else null
+                    )
+                }
             }
 
             val prevLock = if (i > 0) screens[i - 1].end else prevEndBeforeDay ?: continue
@@ -606,8 +653,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        return out
+        return TimelineBattery(out, usageDeltas, appBattery)
     }
+
+    private data class TimelineBattery(
+        val rows: List<TimelineRow.Battery>,
+        val usageDeltas: Map<Long, Int>,
+        val appBattery: Map<Long, AppBatteryUi>
+    )
 
     /** 同一时间戳的排序权重：应用行 > 熄屏/无采集行 > 亮屏电量行 > 锁屏电量行 */
     private fun rowRank(row: TimelineRow): Int = when (row) {
