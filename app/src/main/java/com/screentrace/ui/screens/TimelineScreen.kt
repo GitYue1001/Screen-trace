@@ -21,6 +21,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -34,10 +36,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -49,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentrace.data.EndReason
 import com.screentrace.ui.AppViewModel
+import com.screentrace.ui.CompactTimeline
 import com.screentrace.ui.TimelineRow
 import com.screentrace.ui.TimelineUi
 import com.screentrace.ui.components.AppIcon
@@ -85,6 +91,7 @@ fun TimelineScreen(
     fun dateOf(page: Int): LocalDate = today.minusDays((lastPage - page).toLong())
 
     val cache by vm.dayCache.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val pagerState = rememberPagerState(
         initialPage = pageOf(ui.date),
         pageCount = { PAGE_COUNT }
@@ -127,7 +134,8 @@ fun TimelineScreen(
             onPick = { showPicker = true },
             onToday = { vm.selectDate(LocalDate.now()) },
             onShift = { vm.shiftDate(it.toLong()) },
-            onOpenDetail = onOpenDetail
+            onOpenDetail = onOpenDetail,
+            compact = settings.compactTimeline
         )
     }
 
@@ -170,9 +178,18 @@ private fun DayPage(
     onPick: () -> Unit,
     onToday: () -> Unit,
     onShift: (Int) -> Unit,
-    onOpenDetail: (String) -> Unit
+    onOpenDetail: (String) -> Unit,
+    compact: Boolean
 ) {
     var focusHour by remember(date) { mutableIntStateOf(-1) }
+    // 展开的亮屏段按点亮时刻记，页面重建后仍记得展开状态；各天互不干扰
+    var expandedSegments by rememberSaveable(
+        date,
+        saver = listSaver<MutableState<Set<Long>>, Long>(
+            save = { it.value.toList() },
+            restore = { mutableStateOf(it.toSet()) }
+        )
+    ) { mutableStateOf(emptySet()) }
     val listState = rememberLazyListState()
 
     // 切换筛选后列表内容整体换掉了，回到顶部；否则会停在旧的滚动位置上看着像空了
@@ -183,7 +200,8 @@ private fun DayPage(
     // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
-    val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
+    val filtered = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
+    val rows = if (compact) CompactTimeline.fold(filtered, ui.screenSpans, expandedSegments) else filtered
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
     Column(Modifier.fillMaxSize()) {
@@ -215,6 +233,13 @@ private fun DayPage(
                         is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
                         is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
                         is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                        is TimelineRow.Details -> DetailsRow(row, onToggle = {
+                            expandedSegments = if (row.expanded) {
+                                expandedSegments - row.segmentKey
+                            } else {
+                                expandedSegments + row.segmentKey
+                            }
+                        })
                     }
                 }
             }
@@ -226,6 +251,7 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
+    is TimelineRow.Details -> "d-${row.segmentKey}-${row.expanded}"
 }
 
 /** 该行是否与 [from, to) 有交集。三类行都按区间判断，不按起点。 */
@@ -233,6 +259,42 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
+    // 折叠行在小时筛选之后才生成，不会走到这里
+    is TimelineRow.Details -> true
+}
+
+@Composable
+private fun DetailsRow(row: TimelineRow.Details, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Spacer(Modifier.width(44.dp))
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (row.expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Spacer(Modifier.width(11.dp))
+        Text(
+            text = if (row.expanded) {
+                "收起中间 ${row.hiddenCount} 条"
+            } else {
+                "查看详情 · 中间还有 ${row.hiddenCount} 条"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 @Composable

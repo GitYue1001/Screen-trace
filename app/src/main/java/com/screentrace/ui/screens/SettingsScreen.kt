@@ -325,6 +325,32 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                CardDivider()
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "精简时间线",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "每段亮屏只显示解锁后第一个与锁屏前最后一个应用，\n" +
+                                "中间点「查看详情」展开",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = ui.compactTimeline,
+                        onCheckedChange = vm::setTimelineCompact
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
         }

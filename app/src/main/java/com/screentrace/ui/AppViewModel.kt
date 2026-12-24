@@ -180,6 +180,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.value = settings.value.copy(statsDefaultRangeDays = days)
     }
 
+    /** 精简时间线开关：只影响展示，不改采集与统计口径 */
+    fun setTimelineCompact(enabled: Boolean) {
+        prefs.timelineCompact = enabled
+        settings.value = settings.value.copy(compactTimeline = enabled)
+    }
+
     /**
      * 每次点底部「统计」都套用保存的默认范围（决定 pager 初始停在哪一页），
      * 同时立刻开始预取近 7 天聚合：单日默认页停在今天，它紧邻近 7 天页，
@@ -408,6 +414,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val gapRows = buildGapRows(screens, dayStart, dayEnd, minEvent, maxEvent)
 
         val rows = (appRows + gapRows).sortedByDescending { it.start }
+        // 精简模式按亮屏段分组，跨天裁切后的区间与 rows 里的应用时间口径一致
+        val screenSpans = screens.mapNotNull { s ->
+            val span = clip(s.start, s.end, dayStart, dayEnd) ?: return@mapNotNull null
+            ScreenSpan(key = s.start, from = span.first, to = span.second)
+        }
 
         val hourOn = LongArray(24)
         val hourOff = LongArray(24)
@@ -433,6 +444,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 hourOn = hourOn.toList(),
                 hourOff = hourOff.toList()
             ),
+            screenSpans = screenSpans,
             rows = rows
         )
 
@@ -725,6 +737,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collecting = prefs.collectingEnabled,
             retentionDays = prefs.retentionDays,
             statsDefaultRangeDays = prefs.statsDefaultRangeDays,
+            compactTimeline = prefs.timelineCompact,
             restEnabled = restEnabled,
             restThresholdMinutes = prefs.restThresholdMinutes,
             restRestSeconds = prefs.restRestSeconds,

@@ -5,7 +5,7 @@
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.2.4`（versionCode 1）
+- 版本：`1.2.5`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
 - 应用 ID：`com.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
@@ -57,7 +57,7 @@ release 变体默认复用 debug 签名（`signingConfig = signingConfigs.getByN
 | 触发 | 产物 |
 | --- | --- |
 | push 到 `main` / PR / 手动运行 | Actions 页面「Artifacts」里的 ZIP（保留 30 天） |
-| push tag `v1.2.4` | 同上 + 自动创建 GitHub Release 并附上 APK |
+| push tag `v1.2.5` | 同上 + 自动创建 GitHub Release 并附上 APK |
 
 `versionCode` 取 CI 运行序号，保证每次产出的包都能覆盖安装；`versionName` 平时为 `1.0.0`，
 打 tag 时取 tag 去掉 `v` 的部分。
@@ -159,6 +159,7 @@ app/src/main/java/com/screentrace/
 │  ├─ AppRoot.kt                导航壳 + 生命周期刷新
 │  ├─ UiState.kt                UI 状态模型
 │  ├─ AppViewModel.kt           时间线/统计/详情的聚合计算
+│  ├─ CompactTimeline.kt        精简模式按亮屏段折叠时间线（纯函数）
 │  ├─ theme/Theme.kt
 │  ├─ components/Components.kt  图标、24h 条、柱状图等
 │  └─ screens/                  权限页、时间线、护眼、统计、应用详情、设置（共享卡片见 SettingParts.kt）
@@ -187,6 +188,8 @@ app/src/main/java/com/screentrace/
 
 **「熄屏」和「无采集记录」必须分开。** 两者在时间线上都表现为空白，但一个是真实行为、
 一个是数据质量问题。混在一起会得出错误结论，所以用不同颜色和文案严格区分。
+
+**精简模式按亮屏段折叠，不改统计口径。** 每个 `t_screen` 亮屏段只显示解锁后第一个与锁屏前最后一个应用，中间的会话折叠成「查看详情」，展开状态按天与亮屏段独立保存；熄屏 / 无采集记录行照常显示以保留段边界。折叠在 UI 层完成，统计与 CSV 导出始终读完整会话。
 
 **连续用眼提醒不是「单段亮屏计时」。** 真实使用是「用 10 分钟 → 回条消息 → 再接着用」，
 所以要按「短息屏合并、长息屏扣减、满 20 分钟后短暂离开则重新计数」把会话折叠成一段有效连续用眼，

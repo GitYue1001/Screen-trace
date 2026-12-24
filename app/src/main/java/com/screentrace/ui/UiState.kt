@@ -53,7 +53,18 @@ sealed interface TimelineRow {
     data class Unknown(val from: Long, val to: Long) : TimelineRow {
         override val start: Long get() = from
     }
+
+    /** 精简模式下的「查看详情 / 收起」占位行，点击按 [segmentKey] 切换整段展开 */
+    data class Details(
+        val segmentKey: Long,
+        val hiddenCount: Int,
+        val expanded: Boolean,
+        override val start: Long
+    ) : TimelineRow
 }
+
+/** 一个亮屏段，[key] 取原始点亮时刻，跨天裁切后仍可稳定标识这一段 */
+data class ScreenSpan(val key: Long, val from: Long, val to: Long)
 
 data class DayHeaderUi(
     val screenOnMs: Long,
@@ -75,6 +86,7 @@ data class TimelineUi(
     val loading: Boolean,
     val hasData: Boolean,
     val header: DayHeaderUi,
+    val screenSpans: List<ScreenSpan> = emptyList(),
     val rows: List<TimelineRow>
 ) {
     companion object {
@@ -83,6 +95,7 @@ data class TimelineUi(
             loading = loading,
             hasData = false,
             header = DayHeaderUi(0, 0, 0, null, null),
+            screenSpans = emptyList(),
             rows = emptyList()
         )
     }
@@ -134,6 +147,7 @@ data class SettingsUi(
     val collecting: Boolean = true,
     val retentionDays: Int = 90,
     val statsDefaultRangeDays: Int = 7,
+    val compactTimeline: Boolean = false,
     val restEnabled: Boolean = false,
     val restThresholdMinutes: Int = 30,
     val restRestSeconds: Int = 20,
