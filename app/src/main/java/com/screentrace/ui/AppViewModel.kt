@@ -19,6 +19,7 @@ import com.screentrace.data.Prefs
 import com.screentrace.data.ScreenSession
 import com.screentrace.domain.BatteryPeriods
 import com.screentrace.domain.RestAccumulator
+import com.screentrace.domain.TimelineGap
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
 import com.screentrace.util.Fmt
@@ -598,11 +599,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     ): List<TimelineRow> {
         val out = ArrayList<TimelineRow>()
         var cursor = dayStart
+        fun keepGap(from: Long, to: Long): Boolean {
+            val batteryChange = lockPeriods
+                .firstOrNull { it.from < to && it.to > from }
+                ?.delta
+                ?.change
+            return TimelineGap.shouldShow(to - from, batteryChange)
+        }
 
         for (s in screens) {
             val gapStart = cursor
             val gapEnd = minOf(maxOf(s.start, dayStart), dayEnd)
-            if (gapEnd - gapStart >= GAP_MIN_MS) {
+            if (keepGap(gapStart, gapEnd)) {
                 out += withBattery(
                     classifyGap(gapStart, gapEnd, minEvent, maxEvent),
                     gapStart,
@@ -613,7 +621,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             cursor = maxOf(cursor, minOf(s.end, dayEnd))
             if (cursor >= dayEnd) break
         }
-        if (dayEnd - cursor >= GAP_MIN_MS) {
+        if (keepGap(cursor, dayEnd)) {
             out += withBattery(
                 classifyGap(cursor, dayEnd, minEvent, maxEvent),
                 cursor,
@@ -903,9 +911,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_REST_THRESHOLD_MIN = 180
         const val MIN_REST_SECONDS = 5
         const val MAX_REST_SECONDS = 300
-
-        /** 小于 1 分钟的间隙不单独成行，避免列表被碎片撑爆 */
-        private const val GAP_MIN_MS = 60_000L
 
         /** 超过这个长度的连续熄屏视为「离开手机」，不计入息屏活动时长 */
         private const val IDLE_GAP_MS = 30 * 60_000L
