@@ -5,9 +5,9 @@
 Android 屏幕使用记录器。自动记录**屏幕点亮/熄灭**与**应用进入/退出前台**，按应用和日期查看使用时长；
 连续用眼达到设定阈值时弹出全屏休息提醒（需悬浮窗权限）。
 
-- 版本：`1.2.5`（versionCode 1）
+- 版本：`1.2.6`（versionCode 1）
 - 平台：Android 8.0+（minSdk 26），targetSdk 37（compileSdk 37.1）
-- 应用 ID：`com.screentrace`
+- 应用 ID：`com.yue.screentrace`
 - 存储：本机 SQLite，**未申请 INTERNET 权限**，数据无法外传
 - 栈：Kotlin 2.4.21 / Jetpack Compose (Material 3) / WorkManager
 - 构建：AGP 9.5.3 + Gradle 9.9.3（JDK 17 及以上，实测 JDK 25 可用）
@@ -57,7 +57,7 @@ release 变体默认复用 debug 签名（`signingConfig = signingConfigs.getByN
 | 触发 | 产物 |
 | --- | --- |
 | push 到 `main` / PR / 手动运行 | Actions 页面「Artifacts」里的 ZIP（保留 30 天） |
-| push tag `v1.2.5` | 同上 + 自动创建 GitHub Release 并附上 APK |
+| push tag `v1.2.6` | 同上 + 自动创建 GitHub Release 并附上 APK |
 
 `versionCode` 取 CI 运行序号，保证每次产出的包都能覆盖安装；`versionName` 平时为 `1.0.0`，
 打 tag 时取 tag 去掉 `v` 的部分。
@@ -99,7 +99,8 @@ base64 -w0 release.jks    # Windows: certutil -encode release.jks out.txt
 本仓库已于 2026-12-11 配置完毕，证书 SHA-256
 `DD:E2:04:44:11:DE:2B:98:67:E9:6B:13:01:DA:14:8B:AE:24:C2:06:7E:5E:CF:B3:0E:BC:66:D0:FE:63:13:B9`。
 此后所有 APK 都由这把密钥签名，可直接覆盖安装；`v1.2.0` 及更早的包是随机 debug 签名，装 `v1.2.2` 起
-需要先卸载一次（且此前各版本之间也无法互相覆盖）。
+需要先卸载一次（且此前各版本之间也无法互相覆盖）。从 `v1.2.6` 起应用 ID 改为 `com.yue.screentrace`，
+与旧 `com.screentrace` 属于不同应用，可共存；旧数据不会自动迁移，切换前请导出 CSV 备份。
 
 ---
 

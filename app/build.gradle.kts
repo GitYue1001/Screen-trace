@@ -56,7 +56,7 @@ android {
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "com.screentrace$appIdSuffix"
+        applicationId = "com.yue.screentrace$appIdSuffix"
         minSdk = 26
         targetSdk = 37
         versionCode = appVersionCode

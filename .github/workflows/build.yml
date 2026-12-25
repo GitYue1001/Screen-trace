@@ -143,7 +143,7 @@ jobs:
             echo "| --- | --- |"
             echo "| 版本 | \`${VERSION}\` (versionCode ${CODE}) |"
             echo "| 体积 | ${SIZE} |"
-            echo "| 包名 | \`com.screentrace\` |"
+            echo "| 包名 | \`com.yue.screentrace\` |"
             echo "| INTERNET 权限 | 未申请 |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -181,7 +181,7 @@ jobs:
             echo "| --- | --- |"
             echo "| 版本 | \`${VERSION}\` (versionCode ${{ steps.ver.outputs.code }}) |"
             echo "| 体积 | ${{ steps.apk.outputs.size }} |"
-            echo "| 包名 | \`com.screentrace\` |"
+            echo "| 包名 | \`com.yue.screentrace\` |"
             echo "| INTERNET 权限 | 未申请 |"
             echo ""
             echo "下载下方 APK 直接安装。首次安装后需在「设置 → 特殊应用权限 → 使用情况访问」中为「屏迹」授权。"
