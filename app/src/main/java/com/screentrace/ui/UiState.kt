@@ -1,6 +1,7 @@
 package com.screentrace.ui
 
 import com.screentrace.data.AppUsageTotal
+import com.screentrace.data.BatteryDelta
 import java.time.LocalDate
 
 data class PermUi(
@@ -40,18 +41,54 @@ data class AppSessionUi(
 sealed interface TimelineRow {
     val start: Long
 
-    data class App(val ui: AppSessionUi) : TimelineRow {
+    data class App(
+        val ui: AppSessionUi,
+        val unlockLevel: Int? = null,
+        val lockLevel: Int? = null,
+        val currentLevel: Int? = null,
+        /** 仅用于把本段净变化传给精简模式的折叠行 */
+        val sessionDelta: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = ui.start
     }
 
     /** 确认熄屏的时间段 */
-    data class Off(val from: Long, val to: Long) : TimelineRow {
+    data class Off(
+        val from: Long,
+        val to: Long,
+        val battery: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = from
     }
 
     /** 无采集记录的时间段（服务被停、系统未记录、安装前） */
-    data class Unknown(val from: Long, val to: Long) : TimelineRow {
+    data class Unknown(
+        val from: Long,
+        val to: Long,
+        val battery: BatteryDelta? = null
+    ) : TimelineRow {
         override val start: Long get() = from
+    }
+
+    /** 普通模式或精简模式没有折叠行时，放在该段结束位置（时间线上靠上）的纯文字 */
+    data class SessionDelta(
+        val from: Long,
+        val to: Long,
+        val delta: BatteryDelta,
+        /** 精简模式已有「查看详情 / 收起详情」承载净变化，此时隐藏独立兜底行 */
+        val foldable: Boolean = false
+    ) : TimelineRow {
+        /** 按亮屏段结束时刻排序，普通模式下显示在该段最上方 */
+        override val start: Long get() = to
+    }
+
+    /** 精简模式下夹在某次亮屏首尾应用之间的展开入口；anchor 为该次亮屏第一个应用的开始时间 */
+    data class MoreApps(
+        val anchor: Long,
+        val hiddenCount: Int,
+        val delta: BatteryDelta? = null
+    ) : TimelineRow {
+        override val start: Long get() = anchor
     }
 }
 
@@ -134,6 +171,7 @@ data class SettingsUi(
     val collecting: Boolean = true,
     val retentionDays: Int = 90,
     val statsDefaultRangeDays: Int = 7,
+    val timelineCompact: Boolean = false,
     val restEnabled: Boolean = false,
     val restThresholdMinutes: Int = 30,
     val restRestSeconds: Int = 20,

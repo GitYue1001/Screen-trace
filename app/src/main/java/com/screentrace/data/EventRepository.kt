@@ -265,6 +265,87 @@ class EventRepository(context: Context) {
             "SELECT COUNT(*) FROM t_screen WHERE start_ts >= $fromTs AND start_ts < $toTs"
         ).toInt()
 
+    /** 当天之前最后一段亮屏会话，用于给跨午夜的锁屏段配电量。 */
+    fun screenEndingBefore(ts: Long): ScreenSession? {
+        helper.readableDatabase.rawQuery(
+            """
+            SELECT id, start_ts, end_ts, end_reason, ongoing
+            FROM t_screen
+            WHERE end_ts <= $ts
+            ORDER BY end_ts DESC
+            LIMIT 1
+            """.trimIndent(),
+            null
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return ScreenSession(
+                id = c.getLong(0),
+                start = c.getLong(1),
+                end = c.getLong(2),
+                endReason = c.getInt(3),
+                ongoing = c.getInt(4) == 1
+            )
+        }
+    }
+
+    /** 当天之后第一段亮屏会话，用于给跨午夜的锁屏段配电量。 */
+    fun screenStartingAfter(ts: Long): ScreenSession? {
+        helper.readableDatabase.rawQuery(
+            """
+            SELECT id, start_ts, end_ts, end_reason, ongoing
+            FROM t_screen
+            WHERE start_ts >= $ts
+            ORDER BY start_ts ASC
+            LIMIT 1
+            """.trimIndent(),
+            null
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return ScreenSession(
+                id = c.getLong(0),
+                start = c.getLong(1),
+                end = c.getLong(2),
+                endReason = c.getInt(3),
+                ongoing = c.getInt(4) == 1
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- 电量快照
+
+    /** 写入亮屏 / 熄屏时的电量百分比；重复广播由唯一索引幂等拦截。 */
+    fun insertBatterySample(ts: Long, level: Int, kind: Int): Boolean {
+        if (level !in 0..100) return false
+        return DbLock.withLock {
+            val cv = ContentValues().apply {
+                put("ts", ts)
+                put("level", level)
+                put("kind", kind)
+            }
+            helper.writableDatabase.insertWithOnConflict(
+                "t_battery", null, cv, SQLiteDatabase.CONFLICT_IGNORE
+            ) != -1L
+        }
+    }
+
+    fun batterySamples(fromTs: Long, toTs: Long): List<BatterySample> {
+        val out = ArrayList<BatterySample>(64)
+        helper.readableDatabase.rawQuery(
+            """
+            SELECT ts, level, kind
+            FROM t_battery
+            WHERE ts >= $fromTs AND ts <= $toTs
+            ORDER BY ts ASC
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += BatterySample(c.getLong(0), c.getInt(1), c.getInt(2))
+            }
+        }
+        return out
+    }
+
     // ---------------------------------------------------------------- 应用元信息
 
     fun putAppMeta(pkg: String, label: String) {
@@ -300,6 +381,7 @@ class EventRepository(context: Context) {
         var removed = 0
         db.transaction {
             removed += delete("t_event", "ts < ?", arrayOf(cutoffTs.toString()))
+            delete("t_battery", "ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_session", "end_ts < ?", arrayOf(cutoffTs.toString()))
             delete("t_screen", "end_ts < ?", arrayOf(cutoffTs.toString()))
         }
@@ -329,6 +411,7 @@ class EventRepository(context: Context) {
         val db = helper.writableDatabase
         db.transaction {
             delete("t_event", null, null)
+            delete("t_battery", null, null)
             delete("t_session", null, null)
             delete("t_screen", null, null)
         }

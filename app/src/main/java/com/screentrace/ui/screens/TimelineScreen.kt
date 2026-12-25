@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,11 +45,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.screentrace.data.BatteryDelta
 import com.screentrace.data.EndReason
+import com.screentrace.domain.TimelineCompact
 import com.screentrace.ui.AppViewModel
 import com.screentrace.ui.TimelineRow
 import com.screentrace.ui.TimelineUi
@@ -71,6 +76,7 @@ private const val JUMP_PAGES = 3
 fun TimelineScreen(
     vm: AppViewModel,
     ui: TimelineUi,
+    compact: Boolean,
     onOpenDetail: (String) -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -124,6 +130,7 @@ fun TimelineScreen(
         DayPage(
             date = date,
             ui = cache[date] ?: TimelineUi.empty(date, loading = true),
+            compact = compact,
             onPick = { showPicker = true },
             onToday = { vm.selectDate(LocalDate.now()) },
             onShift = { vm.shiftDate(it.toLong()) },
@@ -167,23 +174,32 @@ fun TimelineScreen(
 private fun DayPage(
     date: LocalDate,
     ui: TimelineUi,
+    compact: Boolean,
     onPick: () -> Unit,
     onToday: () -> Unit,
     onShift: (Int) -> Unit,
     onOpenDetail: (String) -> Unit
 ) {
     var focusHour by remember(date) { mutableIntStateOf(-1) }
+    var expandedAnchors by remember(date) { mutableStateOf(emptySet<Long>()) }
     val listState = rememberLazyListState()
 
     // 切换筛选后列表内容整体换掉了，回到顶部；否则会停在旧的滚动位置上看着像空了
     LaunchedEffect(focusHour) { listState.scrollToItem(0) }
+    LaunchedEffect(compact) { listState.scrollToItem(0) }
 
     // 选中某小时后只保留与该小时相交的记录。
     // 熄屏 / 无采集段也要按区间判断而不是按起点：22:00 开始的整夜熄屏，
     // 在凌晨 03 点那一格里起点不在范围内，按起点筛会凭空消失。
     val hourStart = if (focusHour >= 0) Fmt.startOfDay(date) + focusHour * 3_600_000L else 0L
     val hourEnd = hourStart + 3_600_000L
-    val rows = if (focusHour < 0) ui.rows else ui.rows.filter { overlapsHour(it, hourStart, hourEnd) }
+    val showBattery = focusHour < 0
+    val rows = if (showBattery) {
+        ui.rows
+    } else {
+        ui.rows.filter { it !is TimelineRow.SessionDelta && overlapsHour(it, hourStart, hourEnd) }
+    }
+    val displayRows = if (compact) TimelineCompact.fold(rows, expandedAnchors) else rows
 
     // 日期行和概览卡固定，只有下面的记录列表滚动
     Column(Modifier.fillMaxSize()) {
@@ -210,11 +226,34 @@ private fun DayPage(
             if (rows.isEmpty()) {
                 item(key = "empty") { EmptyDay(ui, focusHour) }
             } else {
-                items(rows, key = { keyOf(it) }) { row ->
+                items(displayRows, key = { keyOf(it) }) { row ->
                     when (row) {
-                        is TimelineRow.App -> AppRow(row, onClick = { onOpenDetail(row.ui.pkg) })
-                        is TimelineRow.Off -> GapRow(row.from, row.to, "熄屏", unknown = false)
-                        is TimelineRow.Unknown -> GapRow(row.from, row.to, "无采集记录", unknown = true)
+                        is TimelineRow.App -> AppRow(
+                            row,
+                            showBattery = showBattery,
+                            onClick = { onOpenDetail(row.ui.pkg) }
+                        )
+                        is TimelineRow.Off -> GapRow(
+                            row.from, row.to, "熄屏", unknown = false,
+                            battery = if (showBattery) row.battery else null
+                        )
+                        is TimelineRow.Unknown -> GapRow(
+                            row.from, row.to, "无采集记录", unknown = true,
+                            battery = if (showBattery) row.battery else null
+                        )
+                        is TimelineRow.SessionDelta -> SessionDeltaRow(row)
+                        is TimelineRow.MoreApps -> MoreAppsRow(
+                            row = row,
+                            expanded = row.anchor in expandedAnchors,
+                            showBattery = showBattery,
+                            onClick = {
+                                expandedAnchors = if (row.anchor in expandedAnchors) {
+                                    expandedAnchors - row.anchor
+                                } else {
+                                    expandedAnchors + row.anchor
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -226,6 +265,8 @@ private fun keyOf(row: TimelineRow): String = when (row) {
     is TimelineRow.App -> "a-${row.ui.id}-${row.ui.start}"
     is TimelineRow.Off -> "o-${row.from}"
     is TimelineRow.Unknown -> "u-${row.from}"
+    is TimelineRow.SessionDelta -> "sd-${row.from}-${row.to}"
+    is TimelineRow.MoreApps -> "m-${row.anchor}"
 }
 
 /** 该行是否与 [from, to) 有交集。三类行都按区间判断，不按起点。 */
@@ -233,6 +274,8 @@ private fun overlapsHour(row: TimelineRow, from: Long, to: Long): Boolean = when
     is TimelineRow.App -> row.ui.start < to && row.ui.end > from
     is TimelineRow.Off -> row.from < to && row.to > from
     is TimelineRow.Unknown -> row.from < to && row.to > from
+    is TimelineRow.SessionDelta -> false
+    is TimelineRow.MoreApps -> false
 }
 
 @Composable
@@ -297,7 +340,8 @@ private fun DayHero(
 private fun twoDigit(hour: Int): String = (hour % 24).toString().padStart(2, '0')
 
 @Composable
-private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun AppRow(row: TimelineRow.App, showBattery: Boolean, onClick: () -> Unit) {
     val s = row.ui
     val dim = s.noise
     Row(
@@ -323,7 +367,11 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
         Spacer(Modifier.width(11.dp))
 
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
                     text = s.label,
                     style = MaterialTheme.typography.titleMedium,
@@ -333,12 +381,33 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
                         MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (s.ongoing && !s.stale) {
-                    Spacer(Modifier.width(6.dp))
                     OngoingChip()
+                }
+                if (showBattery) {
+                    row.unlockLevel?.let { level ->
+                        BatteryTag(
+                            text = "解锁电量 $level%",
+                            background = MaterialTheme.colorScheme.primaryContainer,
+                            foreground = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    row.currentLevel?.let { level ->
+                        BatteryTag(
+                            text = "当前电量 $level%",
+                            background = MaterialTheme.colorScheme.secondaryContainer,
+                            foreground = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    row.lockLevel?.let { level ->
+                        BatteryTag(
+                            text = "息屏时电量 $level%",
+                            background = MaterialTheme.colorScheme.surfaceVariant,
+                            foreground = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(2.dp))
@@ -376,6 +445,24 @@ private fun AppRow(row: TimelineRow.App, onClick: () -> Unit) {
 }
 
 @Composable
+private fun BatteryTag(
+    text: String,
+    background: Color,
+    foreground: Color
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = foreground,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(background)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
+}
+
+@Composable
 private fun OngoingChip() {
     Box(
         modifier = Modifier
@@ -392,7 +479,95 @@ private fun OngoingChip() {
 }
 
 @Composable
-private fun GapRow(from: Long, to: Long, label: String, unknown: Boolean) {
+private fun MoreAppsRow(
+    row: TimelineRow.MoreApps,
+    expanded: Boolean,
+    showBattery: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SessionDeltaCell(if (showBattery) row.delta else null)
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (expanded) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (expanded) {
+                    "收起详情"
+                } else {
+                    "查看详情 · 本次亮屏还有 ${row.hiddenCount} 段应用"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (expanded) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionDeltaRow(row: TimelineRow.SessionDelta) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 14.dp, top = 3.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SessionDeltaCell(row.delta)
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
+@Composable
+private fun SessionDeltaCell(delta: BatteryDelta?) {
+    Box(
+        modifier = Modifier.width(44.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (delta != null) {
+            Text(
+                text = batteryChangeText(delta),
+                style = MaterialTheme.typography.labelSmall,
+                color = batteryChangeColor(delta),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun batteryChangeColor(delta: BatteryDelta): Color = when {
+    delta.change < 0 -> MaterialTheme.colorScheme.tertiary
+    delta.change > 0 -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+private fun GapRow(
+    from: Long,
+    to: Long,
+    label: String,
+    unknown: Boolean,
+    battery: BatteryDelta? = null
+) {
     val color = if (unknown) {
         MaterialTheme.colorScheme.tertiary
     } else {
@@ -426,19 +601,50 @@ private fun GapRow(from: Long, to: Long, label: String, unknown: Boolean) {
             }
         }
         Spacer(Modifier.width(11.dp))
-        Text(
-            text = if (unknown) {
-                "$label · 这段时间没有采集到数据"
-            } else {
-                "$label 至 ${Fmt.hm(to)} · ${Fmt.durationCompact(to - from)}"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = if (unknown) {
+                    "$label · 这段时间没有采集到数据"
+                } else {
+                    "$label 至 ${Fmt.hm(to)} · ${Fmt.durationCompact(to - from)}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (battery != null) {
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "锁屏 ${battery.startLevel}% → 解锁 ${battery.endLevel}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = batteryChangeText(battery),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            battery.change < 0 -> MaterialTheme.colorScheme.tertiary
+                            battery.change > 0 -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
+}
+
+private fun batteryChangeText(delta: BatteryDelta): String = when {
+    delta.change < 0 -> "耗电 ${-delta.change}%"
+    delta.change > 0 -> "充电 +${delta.change}%"
+    else -> "电量不变"
 }
 
 @Composable

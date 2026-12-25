@@ -7,14 +7,19 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.screentrace.collect.CollectWorker
 import com.screentrace.collect.CollectorService
+import com.screentrace.collect.BatteryLevel
 import com.screentrace.collect.Permissions
 import com.screentrace.collect.RestOverlay
 import com.screentrace.collect.UsageCollector
+import com.screentrace.data.BatteryDelta
+import com.screentrace.data.BatteryKind
 import com.screentrace.data.EventRepository
 import com.screentrace.data.IngestResult
 import com.screentrace.data.Prefs
 import com.screentrace.data.ScreenSession
+import com.screentrace.domain.BatteryPeriods
 import com.screentrace.domain.RestAccumulator
+import com.screentrace.domain.TimelineGap
 import com.screentrace.util.AppInfo
 import com.screentrace.util.CsvExport
 import com.screentrace.util.Fmt
@@ -178,6 +183,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setStatsDefaultRange(days: Int) {
         prefs.statsDefaultRangeDays = days
         settings.value = settings.value.copy(statsDefaultRangeDays = days)
+    }
+
+    fun setTimelineCompact(enabled: Boolean) {
+        prefs.timelineCompact = enabled
+        settings.value = settings.value.copy(timelineCompact = enabled)
     }
 
     /**
@@ -405,9 +415,112 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        val gapRows = buildGapRows(screens, dayStart, dayEnd, minEvent, maxEvent)
+        val prevScreen = repo.screenEndingBefore(dayStart)
+        val nextScreen = repo.screenStartingAfter(dayEnd)
+        val screenChain = buildList {
+            prevScreen?.let { add(it) }
+            addAll(screens)
+            nextScreen?.let { add(it) }
+        }.distinctBy { it.start }.sortedBy { it.start }
+        val lockPairs = screenChain.zipWithNext().filter { (a, b) ->
+            !a.ongoing && b.start > a.end && a.end < dayEnd && b.start > dayStart
+        }
 
-        val rows = (appRows + gapRows).sortedByDescending { it.start }
+        val boundaries = ArrayList<Long>()
+        for (s in screens) {
+            boundaries += s.start
+            if (!s.ongoing) boundaries += s.end
+        }
+        for ((a, b) in lockPairs) {
+            boundaries += a.end
+            boundaries += b.start
+        }
+        val pad = BatteryPeriods.MATCH_WINDOW_MS
+        val samples = if (boundaries.isEmpty()) emptyList() else repo.batterySamples(
+            boundaries.minOrNull()!! - pad,
+            boundaries.maxOrNull()!! + pad
+        )
+        val currentLevel = if (screens.any { it.ongoing && nowMs - it.end <= ONGOING_STALE_MS }) {
+            BatteryLevel.read(ctx)
+        } else {
+            null
+        }
+
+        val appRowsWithBattery = appRows.associateBy { it.ui.id }.toMutableMap()
+        val sessionDeltaRows = ArrayList<TimelineRow.SessionDelta>()
+        for (s in screens) {
+            val span = clip(s.start, s.end, dayStart, dayEnd) ?: continue
+            val startLevel = BatteryPeriods.match(samples, s.start, BatteryKind.SCREEN_ON)?.level
+            val live = s.ongoing && nowMs - s.end <= ONGOING_STALE_MS
+            val liveLevel = if (live) currentLevel else null
+            val lockLevel = if (s.ongoing) {
+                null
+            } else {
+                BatteryPeriods.match(samples, s.end, BatteryKind.SCREEN_OFF)?.level
+            }
+            val delta = BatteryPeriods.delta(startLevel, if (s.ongoing) liveLevel else lockLevel)
+            val inSession = appRows.filter { it.ui.start < s.end && it.ui.end > s.start }
+            if (inSession.isNotEmpty()) {
+                val earliest = inSession.minByOrNull { it.ui.start }!!
+                val latest = inSession.maxByOrNull { it.ui.start }!!
+                fun update(target: TimelineRow.App, transform: (TimelineRow.App) -> TimelineRow.App) {
+                    appRowsWithBattery[target.ui.id] =
+                        transform(appRowsWithBattery.getValue(target.ui.id))
+                }
+                if (startLevel != null) {
+                    update(earliest) { it.copy(unlockLevel = startLevel) }
+                }
+                if (liveLevel != null) {
+                    update(latest) { it.copy(currentLevel = liveLevel) }
+                }
+                if (lockLevel != null) {
+                    update(latest) { it.copy(lockLevel = lockLevel) }
+                }
+                if (delta != null) {
+                    val foldable = inSession.size > 2
+                    if (foldable) {
+                        update(latest) { it.copy(sessionDelta = delta) }
+                    }
+                    sessionDeltaRows += TimelineRow.SessionDelta(
+                        from = span.first,
+                        to = span.second,
+                        delta = delta,
+                        foldable = foldable
+                    )
+                }
+            } else if (delta != null) {
+                sessionDeltaRows += TimelineRow.SessionDelta(
+                    from = span.first,
+                    to = span.second,
+                    delta = delta
+                )
+            }
+        }
+
+        val lockPeriods = lockPairs.mapNotNull { (a, b) ->
+            val start = BatteryPeriods.match(samples, a.end, BatteryKind.SCREEN_OFF)
+                ?: return@mapNotNull null
+            val end = BatteryPeriods.match(samples, b.start, BatteryKind.SCREEN_ON)
+                ?: return@mapNotNull null
+            val delta = BatteryPeriods.delta(start.level, end.level)
+                ?: return@mapNotNull null
+            BatteryLockPeriod(a.end, b.start, delta)
+        }
+
+        val gapRows = buildGapRows(
+            screens, dayStart, dayEnd, minEvent, maxEvent, lockPeriods
+        )
+
+        val rows = (appRowsWithBattery.values + gapRows + sessionDeltaRows).sortedWith(
+            compareByDescending<TimelineRow> { it.start }
+                .thenBy {
+                    when (it) {
+                        is TimelineRow.SessionDelta -> 1
+                        is TimelineRow.App -> 2
+                        else -> 0
+                    }
+                }
+        )
 
         val hourOn = LongArray(24)
         val hourOff = LongArray(24)
@@ -481,22 +594,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dayStart: Long,
         dayEnd: Long,
         minEvent: Long,
-        maxEvent: Long
+        maxEvent: Long,
+        lockPeriods: List<BatteryLockPeriod>
     ): List<TimelineRow> {
         val out = ArrayList<TimelineRow>()
         var cursor = dayStart
+        fun keepGap(from: Long, to: Long): Boolean {
+            val batteryChange = lockPeriods
+                .firstOrNull { it.from < to && it.to > from }
+                ?.delta
+                ?.change
+            return TimelineGap.shouldShow(to - from, batteryChange)
+        }
 
         for (s in screens) {
             val gapStart = cursor
             val gapEnd = minOf(maxOf(s.start, dayStart), dayEnd)
-            if (gapEnd - gapStart >= GAP_MIN_MS) {
-                out += classifyGap(gapStart, gapEnd, minEvent, maxEvent)
+            if (keepGap(gapStart, gapEnd)) {
+                out += withBattery(
+                    classifyGap(gapStart, gapEnd, minEvent, maxEvent),
+                    gapStart,
+                    gapEnd,
+                    lockPeriods
+                )
             }
             cursor = maxOf(cursor, minOf(s.end, dayEnd))
             if (cursor >= dayEnd) break
         }
-        if (dayEnd - cursor >= GAP_MIN_MS) {
-            out += classifyGap(cursor, dayEnd, minEvent, maxEvent)
+        if (keepGap(cursor, dayEnd)) {
+            out += withBattery(
+                classifyGap(cursor, dayEnd, minEvent, maxEvent),
+                cursor,
+                dayEnd,
+                lockPeriods
+            )
         }
         return out
     }
@@ -510,6 +641,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TimelineRow.Unknown(from, to)
     } else {
         TimelineRow.Off(from, to)
+    }
+
+    private fun withBattery(
+        row: TimelineRow,
+        from: Long,
+        to: Long,
+        lockPeriods: List<BatteryLockPeriod>
+    ): TimelineRow {
+        val delta = lockPeriods.firstOrNull { it.from < to && it.to > from }?.delta
+        if (delta == null) return row
+        return when (row) {
+            is TimelineRow.Off -> row.copy(battery = delta)
+            is TimelineRow.Unknown -> row.copy(battery = delta)
+            else -> row
+        }
     }
 
     // ------------------------------------------------------------------ 统计
@@ -725,6 +871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             collecting = prefs.collectingEnabled,
             retentionDays = prefs.retentionDays,
             statsDefaultRangeDays = prefs.statsDefaultRangeDays,
+            timelineCompact = prefs.timelineCompact,
             restEnabled = restEnabled,
             restThresholdMinutes = prefs.restThresholdMinutes,
             restRestSeconds = prefs.restRestSeconds,
@@ -765,9 +912,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         const val MIN_REST_SECONDS = 5
         const val MAX_REST_SECONDS = 300
 
-        /** 小于 1 分钟的间隙不单独成行，避免列表被碎片撑爆 */
-        private const val GAP_MIN_MS = 60_000L
-
         /** 超过这个长度的连续熄屏视为「离开手机」，不计入息屏活动时长 */
         private const val IDLE_GAP_MS = 30 * 60_000L
 
@@ -796,3 +940,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+private data class BatteryLockPeriod(
+    val from: Long,
+    val to: Long,
+    val delta: BatteryDelta
+)

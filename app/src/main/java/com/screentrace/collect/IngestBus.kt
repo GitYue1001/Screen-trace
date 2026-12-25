@@ -32,4 +32,9 @@ object IngestBus {
     fun notifyRest() {
         _inserted.tryEmit(Unit)
     }
+
+    /** 只写入了电量快照、没有新使用事件时，也需要让时间线重新查询。 */
+    fun notifyBattery() {
+        _inserted.tryEmit(Unit)
+    }
 }

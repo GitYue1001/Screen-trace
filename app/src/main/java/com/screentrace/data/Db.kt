@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * 直接使用 [SQLiteOpenHelper] 而不是 Room。
  *
- * 取舍说明：本项目只有 4 张表、写入路径单一、无复杂关联查询，引入 Room 会带来
+ * 取舍说明：本项目只有几张表、写入路径单一、无复杂关联查询，引入 Room 会带来
  * KSP/注解处理器与编译器版本的耦合成本（Kotlin 2.x + AGP 的组合经常在这里踩坑），
  * 却换不到实质收益。手写 SQL 让「合成会话」这类事务性重算更容易控制。
  */
@@ -92,6 +92,8 @@ class Db private constructor(context: Context) :
             )
             """.trimIndent()
         )
+
+        createBatterySchema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -109,11 +111,29 @@ class Db private constructor(context: Context) :
             db.execSQL("DELETE FROM t_session")
             db.execSQL("DELETE FROM t_screen")
         }
+        if (oldVersion < 4) {
+            createBatterySchema(db)
+        }
+    }
+
+    private fun createBatterySchema(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE t_battery (
+                id    INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts    INTEGER NOT NULL,
+                level INTEGER NOT NULL,
+                kind  INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX ux_battery ON t_battery(kind, ts)")
+        db.execSQL("CREATE INDEX ix_battery_ts ON t_battery(ts)")
     }
 
     companion object {
         private const val NAME = "screentrace.db"
-        private const val VERSION = 3
+        private const val VERSION = 4
 
         @Volatile
         private var instance: Db? = null

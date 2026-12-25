@@ -62,6 +62,27 @@ object Source {
     const val DERIVED = 2
 }
 
+/** 电量快照对应的亮灭屏动作。 */
+object BatteryKind {
+    const val SCREEN_ON = 1
+    const val SCREEN_OFF = 2
+}
+
+/** 亮屏或熄屏瞬间的电量百分比快照。 */
+data class BatterySample(
+    val ts: Long,
+    val level: Int,
+    val kind: Int
+)
+
+/** 一段期间的起止电量；change 为负表示耗电、为正表示充电。 */
+data class BatteryDelta(
+    val startLevel: Int,
+    val endLevel: Int
+) {
+    val change: Int get() = endLevel - startLevel
+}
+
 /** 从 UsageStatsManager 读出的原始事件，归一化后落库。 */
 data class RawEvent(
     val kind: Int,
